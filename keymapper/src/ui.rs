@@ -1,7 +1,7 @@
-//! 主面板：墨色机身 + 纸白编辑纸的翻板式界面。
+//! Main panel: flip-cell interface on an ink body with paper-white editing sheets.
 //!
-//! 交互：左侧 5 块翻板格是 5 个键，点一格，右侧换成该键的编辑纸；
-//! 保存时格子翻一次把新字翻上来；实体按键触发时格子闪一下。
+//! Interaction: the 5 cells on the left are the 5 keys; clicking one swaps the right side to that key's sheet;
+//! saving flips the cell so the new text rolls up; a physical key press flashes its cell.
 
 use crate::config::{self, Action, KEY_CODES, KEY_NAMES};
 use crate::engine::{self, Engine, Status};
@@ -167,7 +167,7 @@ enum MotionKind {
 // ------------------------------------------------------------- capture hook
 
 static CAP_WND: AtomicUsize = AtomicUsize::new(0);
-// 本次录制中按下过的所有键（按先后），以及当前仍按住的键
+// Every key pressed during the current capture (in order), plus the keys still held down.
 static mut CAP_ALL: Vec<u16> = Vec::new();
 static mut CAP_HELD: Vec<u16> = Vec::new();
 static mut CAP_ACTIVE: bool = false;
@@ -586,7 +586,7 @@ impl App {
         self.capturing = false;
         if commit {
             let mut vks = cap_all().clone();
-            // Esc 取消录制
+            // Esc cancels the capture.
             if vks.contains(&0x1B) {
                 vks.clear();
             }
@@ -791,7 +791,7 @@ impl App {
         let (w, h) = self.window_client();
         self.res.ensure_back(self.hwnd, w, h);
 
-        // 先把要画的数据算好（避免与 res 的可变借用冲突）
+        // Compute the data to draw first (avoids a mutable borrow conflict with res).
         let summaries: Vec<(String, String, bool)> = (0..5)
             .map(|i| {
                 let a = &self.saved[i];
@@ -827,12 +827,12 @@ impl App {
 
         let mut pen = Pen { hdc: self.res.back(), res: &mut self.res };
 
-        // ---- 纸面底
+        // ---- Paper background
         pen.fill(&lay.panel, PAPER);
         pen.fill(&lay.rail, INK);
         pen.fill(&lay.bar, INK);
 
-        // ---- 左侧机身
+        // ---- Left body
         pen.text_left("S198 按键映射", lay.rail_name.left, lay.rail_name.top, lay.rail_name.w(), lay.rail_name.h(), FAM_UI, pxf(19.0, scale), 700, PAPER);
         pen.text_left("WKB-NUC-F198", lay.rail_sub.left, lay.rail_sub.top, lay.rail_sub.w(), lay.rail_sub.h(), FAM_MONO, pxf(12.0, scale), 400, DIM_DARK);
 
@@ -886,7 +886,7 @@ impl App {
 
         pen.text_left("A1 — A5 · 键码 488–492", lay.rail_legend.left, lay.rail_legend.top, lay.rail_legend.w(), lay.rail_legend.h(), FAM_MONO, pxf(12.0, scale), 400, DIM_DARK);
 
-        // ---- 右侧编辑纸
+        // ---- Right editing sheet
         pen.text_left(&KEY_NAMES[selected], lay.key_big.left, lay.key_big.top, lay.key_big.w(), lay.key_big.h(), FAM_MONO, pxf(34.0, scale), 700, INK);
         pen.text_left(&format!("键码 {}   ·   官方名 A{}", KEY_CODES[selected], selected + 1), lay.key_meta.left, lay.key_meta.top, lay.key_meta.w(), lay.key_meta.h(), FAM_MONO, pxf(12.5, scale), 400, DIM_INK);
         pen.text_right("当前生效", lay.cur_label.left, lay.cur_label.top, lay.cur_label.w(), lay.cur_label.h(), FAM_UI, pxf(12.5, scale), 400, DIM_INK);
@@ -926,7 +926,7 @@ impl App {
                     let t = pen.fit(&combo_text, FAM_UI, pxf(20.0, scale), 700, lay.field1.w() - lay.s32);
                     pen.text_left(&t, lay.field1.left + lay.s16, lay.field1.top, lay.field1.w() - lay.s32, lay.field1.h(), FAM_UI, pxf(20.0, scale), 700, INK);
                 }
-                // 录键 / 清除
+                // Record / clear
                 let rec_on = hover == HIT_RECORD || capturing;
                 if capturing {
                     pen.fill(&lay.btn_record, AMBER);
@@ -971,7 +971,7 @@ impl App {
             pen.hline(lay.said_rule.left, lay.said_rule.top, lay.said_rule.w(), HAIR, 1);
         }
 
-        // 键帽：这个键现在长什么样（印刷传说 + 派给它的活）
+        // Keycap: what this key looks like right now (printed legend + the job assigned to it).
         pen.hline(lay.cap_rule.left, lay.cap_rule.top, lay.cap_rule.w(), HAIR, 1);
         pen.text_left("这个键", lay.cap_label.left, lay.cap_label.top, lay.cap_label.w(), lay.cap_label.h(), FAM_UI, pxf(13.0, scale), 700, DIM_INK);
         draw_keycap(&mut pen, &lay, &KEY_NAMES[selected], &cur_summary, matches!(cur, Action::None), scale);
@@ -996,12 +996,12 @@ impl App {
         pen.text_left(&n, note_x, note_top + lay.s26, lay.cap_note.w(), lay.s18, FAM_UI, pxf(12.0, scale), 400, DIM_INK);
 
         pen.hline(lay.foot_rule.left, lay.foot_rule.top, lay.foot_rule.w(), HAIR, 1);
-        // 试一下
+        // Try it
         let test_hot = hover == HIT_TEST;
         pen.fill(&lay.btn_test, if test_hot { PAPER_2 } else { PAPER });
         pen.frame(&lay.btn_test, if test_hot { INK } else { HAIR }, 1);
         pen.text_mid("试一下", lay.btn_test.left, lay.btn_test.top, lay.btn_test.w(), lay.btn_test.h(), FAM_UI, pxf(14.0, scale), 700, INK);
-        // 保存并生效
+        // Save and apply
         let save_hot = hover == HIT_SAVE;
         pen.fill(&lay.btn_save, if save_hot { rgb(0x26, 0x2B, 0x31) } else { INK });
         pen.text_mid("保存并生效", lay.btn_save.left, lay.btn_save.top, lay.btn_save.w(), lay.btn_save.h(), FAM_UI, pxf(15.0, scale), 700, PAPER);
@@ -1011,7 +1011,7 @@ impl App {
             pen.text_right("与当前生效一致", lay.dirty.left, lay.dirty.top, lay.dirty.w(), lay.dirty.h(), FAM_UI, pxf(13.0, scale), 400, DIM_INK);
         }
 
-        // ---- 底部状态条
+        // ---- Bottom status bar
         pen.hline(lay.bar.left, lay.bar.top, lay.bar.w(), INK_LINE, 1);
         let dot_col = match &status {
             Status::Ready { .. } => AMBER,
@@ -1043,7 +1043,7 @@ impl App {
         let trig_fit = pen.fit(&trig_text, FAM_UI, pxf(13.5, scale), 400, lay.trig_text.w());
         pen.text_right(&trig_fit, lay.trig_text.left, lay.trig_text.top, lay.trig_text.w(), lay.trig_text.h(), FAM_UI, pxf(13.5, scale), 400, DIM_DARK);
 
-        // ---- 动效覆盖（翻板落地 / 按键闪）
+        // ---- Motion overlay (cell landing / key flash)
         if let Some((cell_idx, start, mkind, old_text, old_kind)) = motion {
             let el = tick_ms().saturating_sub(start);
             let cell = lay.cells[cell_idx];
@@ -1056,7 +1056,7 @@ impl App {
                 let row1 = rect(cell.left + lay.s88, cell.top + lay.s16, cell.w() - lay.s104, lay.s18);
                 let row2 = rect(cell.left + lay.s88, cell.top + lay.s40, cell.w() - lay.s104, lay.s24);
                 let travel = (lay.s34 as f32) * (1.0 - e);
-                // 旧字向上滚出
+                // Old text rolls up and out
                 unsafe {
                     let sv = SaveDC(pen.hdc);
                     IntersectClipRect(pen.hdc, cell.left, cell.top, cell.right, cell.bottom);
@@ -1065,7 +1065,7 @@ impl App {
                     pen.text_left(&ofit, row2.left, row2.top - travel as i32, row2.w(), row2.h(), FAM_UI, pxf(15.0, scale), 400, DIM_PAPER);
                     RestoreDC(pen.hdc, sv);
                 }
-                // 新的字从下方滚上来
+                // New text rolls up from below
                 let new_travel = (lay.s34 as f32) * e;
                 let new_kind = self.saved[cell_idx].kind_label().to_string();
                 let new_text = self.saved[cell_idx].summary();
@@ -1080,7 +1080,7 @@ impl App {
                 unsafe {
                     RestoreDC(pen.hdc, -1);
                 }
-                // 琥珀扫描线
+                // Amber scan line
                 let band_y = cell.top + (e * cell.h() as f32) as i32;
                 let band = rect(cell.left, band_y.min(cell.bottom - lay.s3), cell.w(), lay.s3);
                 pen.fill(&band, if sel { AMBER_PALE } else { AMBER_DK });
@@ -1119,7 +1119,7 @@ fn cw_sep_x(auto_box: RECT) -> i32 {
     auto_box.left - 22
 }
 
-/// 画一枚真实比例的键帽：墨色机身、纸白传说、前侧壁，像桌上放着的一枚键。
+/// Draws a life-size keycap: ink body, paper-white legend, front wall, like a key sitting on a desk.
 fn draw_keycap(pen: &mut Pen, lay: &Layout, legend: &str, action: &str, unbound: bool, scale: f32) {
     let r = lay.cap_shape;
     let wall = lay.s10.max(6);
@@ -1129,13 +1129,13 @@ fn draw_keycap(pen: &mut Pen, lay: &Layout, legend: &str, action: &str, unbound:
     let base = rect(r.left, r.top + lay.s5, r.w(), r.h() - lay.s5);
     pen.fill(&base, rgb(0x0A, 0x0C, 0x0E));
     pen.fill(&face, INK);
-    // 顶面左侧与上缘的受光边
+    // Light-facing edges on the left of the top face and along the top rim
     pen.vline(face.left, face.top + lay.s2, face.h() - lay.s6, rgb(0x33, 0x39, 0x41), 1);
     pen.hline(face.left, face.top, face.w(), rgb(0x2E, 0x34, 0x3B), 1);
     pen.text_left(legend, face.left + lay.s14, face.top + lay.s6, face.w() - lay.s24, lay.s30, FAM_MONO, pxf(20.0, scale), 700, PAPER);
     let fit = pen.fit(action, FAM_UI, pxf(13.0, scale), 400, face.w() - lay.s24);
     pen.text_left(&fit, face.left + lay.s14, face.top + lay.s38, face.w() - lay.s24, lay.s20, FAM_UI, pxf(13.0, scale), 400, if unbound { DIM_DARK } else { AMBER });
-    // 箭头：键 → 动作
+    // Arrow: key -> action
     let a = lay.cap_arrow;
     let mid = a.top + a.h() / 2;
     let t = lay.s2.max(1);
@@ -1245,7 +1245,7 @@ struct Layout {
     auto_box: RECT,
     auto_label: RECT,
     trig_text: RECT,
-    // 常用间距（已缩放）
+    // Common spacing (already scaled)
     s2: i32,
     s3: i32,
     s4: i32,
@@ -1299,7 +1299,7 @@ impl Layout {
         let cap_w = s(150);
         let cap_h = s(68);
 
-        // 字段序列：组合键/打开占一行，启动程序占两行
+        // Field sequence: combo/open take one row, launch takes two
         let (field1, field2, next_y) = match kind {
             Kind::None => (rect(0, 0, 0, 0), rect(0, 0, 0, 0), s(292)),
             Kind::Launch => (
@@ -1312,10 +1312,10 @@ impl Layout {
         let field1_label = rect(content_x, s(206), s(240), s(20));
         let field2_label = rect(content_x, s(276), s(240), s(20));
 
-        // 说明块（这个键的活），紧跟字段
+        // Explanation block (what this key does), right after the fields
         let said = rect(content_x, next_y, content_w, s(46));
         let said_rule = rect(content_x, next_y - s(10), content_w, 1);
-        // 键帽区
+        // Keycap area
         let cap_rule = rect(content_x, said.bottom + s(14), content_w, 1);
         let cap_label = rect(content_x, said.bottom + s(24), s(200), s(20));
         let cap_shape = rect(content_x, said.bottom + s(46), cap_w, cap_h);
@@ -1533,7 +1533,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 let app = &mut *p;
                 if app.capturing {
                     if cap_seen_up() && cap_held().is_empty() && !cap_all().is_empty() {
-                        // 还剩尚未收到松开事件的键就等；全部松开才完成
+                        // Wait while keys that never reported a key-up are still down; finish only when all are released.
                         let mut still_down = false;
                         for k in cap_all().iter() {
                             if unsafe { GetAsyncKeyState(*k as i32) } < 0 {
@@ -1594,7 +1594,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                         }
                     }
                 } else if wp == TIMER_CAPTURE {
-                    // 兜底：录制中按了键但没有松开事件
+                    // Fallback: a key was pressed during capture but no key-up event arrived.
                     if app.capturing {
                         let mut still_down = false;
                         for k in cap_all().iter() {
@@ -1627,7 +1627,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     let what = action.summary();
                     Toast::show(app.inst, app.scale, KEY_NAMES[idx], &what);
                     if app.showed_tray_hint && app.bubble_enabled {
-                        // 只在使用者已经知道托盘存在之后才叠加气泡，避免两条提示打架
+                        // Only stack the balloon after the user knows the tray exists, so the two hints do not clash.
                         app.balloon(&format!("{} 已触发", KEY_NAMES[idx]), &what);
                     }
                 }
@@ -1826,10 +1826,10 @@ pub fn show_existing() -> bool {
 
 #[allow(dead_code)]
 fn _quiet(_: Duration) {}
-// ------------------------------------------------------------ toast 浮层
+// ------------------------------------------------------------ toast overlay
 //
-// 按键触发时，在任务栏上方弹一块不做激活的墨色小牌，1.6 秒后自己淡出。
-// 这是给「按下去有没有反应」最直接的答案：不用打开面板、不用看托盘。
+// On a key press, show a non-activating ink badge above the taskbar that fades out after 1.6s.
+// It is the most direct answer to "did it react": no panel to open, no tray to check.
 
 pub struct Toast {
     hwnd: HWND,
@@ -1865,7 +1865,7 @@ unsafe extern "system" fn toast_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 
                 let mut res = Res::new();
                 let mut pen = Pen { hdc: mem, res: &mut res };
-                // 整个浮层先铺黑，再画，避免残留
+                // Fill the whole overlay with ink first, then draw, to avoid leftovers.
                 let box_r = rect(0, 0, w, h);
                 pen.fill(&box_r, INK);
                 let bar = (3.0 * t.scale).round().max(3.0) as i32;
@@ -1904,7 +1904,7 @@ impl Toast {
             let hwnd = FindWindowW(cls.as_ptr(), std::ptr::null());
             let w = (TOAST_W as f32 * scale).round() as i32;
             let h = (TOAST_H as f32 * scale).round() as i32;
-            // 放在主屏工作区右下角，任务栏上方
+            // Place at the bottom-right of the primary monitor work area, above the taskbar.
             let mut work = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
             let mon = MonitorFromPoint(POINT { x: 8, y: 8 }, MONITOR_DEFAULTTOPRIMARY);
             if !mon.is_null() {
@@ -1957,7 +1957,7 @@ impl Toast {
                 ShowWindow(h, SW_SHOW);
                 InvalidateRect(h, std::ptr::null(), 0);
             } else {
-                // 复用：更新文字、重置位置与计时
+                // Reuse: update the text, reset position and timer.
                 let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Toast;
                 if !ptr.is_null() {
                     (*ptr).text_key = key.to_string();

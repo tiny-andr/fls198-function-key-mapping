@@ -1,6 +1,6 @@
-//! 配置模型：5 个键各自的动作、JSON 读写（零依赖）。
+//! Configuration model: per-key actions, dependency-free JSON load/save.
 //!
-//! 文件格式（与原型兼容）：
+//! File format (compatible with the prototype):
 //! ```json
 //! { "P1": { "action": "combo",  "keys": ["LCONTROL","LWIN","LMENU"] },
 //!   "P2": { "action": "launch", "program": "C:\\x.bat", "args": "" },
@@ -20,7 +20,7 @@ pub enum Action {
 }
 
 impl Action {
-    /// 列表里展示的一行摘要（翻板格上的大字）。
+    /// One-line summary shown in the list (the large text on a flip cell).
     pub fn summary(&self) -> String {
         match self {
             Action::None => "未绑定".into(),
@@ -49,7 +49,7 @@ impl Action {
         }
     }
 
-    /// 摘要上方的小类别名。
+    /// Short category label rendered above the summary.
     pub fn kind_label(&self) -> &'static str {
         match self {
             Action::None => "无动作",
@@ -521,7 +521,7 @@ fn action_json(a: &Action) -> String {
 static APP_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 static CONFIG_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-/// 程序目录：exe 所在文件夹，永远用它放日志。
+/// Program directory: the folder holding the exe, always used for logs.
 pub fn app_dir() -> std::path::PathBuf {
     APP_DIR
         .get_or_init(|| {
@@ -533,7 +533,7 @@ pub fn app_dir() -> std::path::PathBuf {
         .clone()
 }
 
-/// 配置目录：优先 exe 旁边（便携）；不可写时落到 %APPDATA%\S198Keymapper。
+/// Config directory: prefer the exe folder (portable); fall back to %APPDATA%\S198Keymapper when it is not writable.
 pub fn config_dir() -> std::path::PathBuf {
     CONFIG_DIR
         .get_or_init(|| {

@@ -1,7 +1,7 @@
-//! S198 按键映射器：托盘常驻的按键映射面板。
+//! S198 keymapper: a tray-resident key mapping panel.
 //!
-//! 5 个独立按键（P1–P5 = 键码 488–492，A1–A5）通过官方 wkb-service 的
-//! 过滤模式 + 事件订阅捕获，按用户配置发送组合键、启动程序或打开目标。
+//! The 5 dedicated keys (P1-P5 = key codes 488-492, A1-A5) are captured through the official wkb-service
+//! filter mode plus event subscription, and run the configured combo, launch, or open action.
 
 #![windows_subsystem = "windows"]
 
@@ -16,7 +16,7 @@ fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-        // 单实例：已有窗口就把它调出来
+        // Single instance: bring the existing window to the front.
         let mutex_name = wide("Local\\S198Keymapper.Single");
         let _mutex = CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr());
         if GetLastError() == 183 {
@@ -42,7 +42,7 @@ fn main() {
             return;
         }
 
-        // --tray：开机启动时静默进入托盘（不弹面板）
+        // --tray: start silently into the tray at logon (no panel).
         let args: Vec<String> = std::env::args().collect();
         let start_hidden = args.iter().any(|a| a == "--tray" || a == "--hidden");
 
@@ -52,7 +52,7 @@ fn main() {
             return;
         }
         if !start_hidden {
-            // 首次启动给一次引导：告诉用户窗口收起后仍在运行
+            // First-run guidance: tell the user the program keeps running after the window is closed.
         }
         ui::message_loop();
         log("退出");

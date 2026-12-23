@@ -1,4 +1,4 @@
-//! 最小 Win32 / GDI / 注册表 / 文件对话框封装。零第三方依赖。
+//! Minimal Win32 / GDI / registry / file dialog wrappers. No third-party dependencies.
 #![allow(non_snake_case, non_camel_case_types, dead_code)]
 
 use std::ffi::c_void;
@@ -656,7 +656,7 @@ impl Res {
         if let Some((_, f)) = self.fonts.iter().find(|(k, _)| *k == key) {
             return *f;
         }
-        // px 是字身大小（em），用负高度让 GDI 按字号而不是行框创建字体
+        // px is the em size; a negative height makes GDI size by font size rather than by line box.
         let face = if fam == FAM_MONO { "Cascadia Mono" } else { "Microsoft YaHei UI" };
         let weight = if fam == FAM_MONO { weight } else if weight >= 600 { 700 } else { 400 };
         let f = unsafe {
@@ -795,7 +795,7 @@ impl<'a> Pen<'a> {
         }
     }
 
-    /// 返回被裁剪后的可用文本（超出宽度就截断加省略号）。
+    /// Returns the text clipped to fit (truncated with an ellipsis when too wide).
     pub fn fit(&mut self, s: &str, fam: u32, px: i32, weight: u32, max_w: i32) -> String {
         if self.width_of(s, fam, px, weight) <= max_w {
             return s.to_string();
@@ -904,7 +904,7 @@ pub fn pick_file(owner: HWND, title: &str, filter: &str, out: &mut String) -> bo
 
 // ---------------------------------------------------------------------- icon
 
-/// 运行时画一枚 32×32 图标：墨底 + 三条琥珀翻板。
+/// Draws a 32x32 icon at runtime: ink base + three amber flip bars.
 pub fn make_icon(scale: f32) -> HICON {
     make_icon_accent(scale, (0x2b, 0xa3, 0xe3))
 }
