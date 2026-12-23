@@ -12,25 +12,26 @@ use std::time::Duration;
 
 // ------------------------------------------------------------------ palette
 
-const INK: COLORREF = rgb(0x12, 0x14, 0x17);
+pub const INK: COLORREF = rgb(0x12, 0x14, 0x17);
 const INK_CELL: COLORREF = rgb(0x1D, 0x22, 0x27);
 const INK_LINE: COLORREF = rgb(0x33, 0x39, 0x41);
 const INK_HOVER: COLORREF = rgb(0x1F, 0x24, 0x2A);
-const PAPER: COLORREF = rgb(0xF4, 0xF3, 0xEE);
-const PAPER_2: COLORREF = rgb(0xEA, 0xE7, 0xDE);
-const PAPER_3: COLORREF = rgb(0xDD, 0xD8, 0xCB);
+pub const PAPER: COLORREF = rgb(0xF4, 0xF3, 0xEE);
+pub const PAPER_2: COLORREF = rgb(0xEA, 0xE7, 0xDE);
+pub const PAPER_3: COLORREF = rgb(0xDD, 0xD8, 0xCB);
 const HAIR: COLORREF = rgb(0xD4, 0xCF, 0xC2);
-const DIM_INK: COLORREF = rgb(0x56, 0x53, 0x4B);
+pub const DIM_INK: COLORREF = rgb(0x56, 0x53, 0x4B);
 const DIM_PAPER: COLORREF = rgb(0xC3, 0xC0, 0xB8);
-const DIM_DARK: COLORREF = rgb(0xA0, 0xA6, 0xAF);
-const AMBER: COLORREF = rgb(0xE3, 0xA3, 0x2B);
+pub const DIM_DARK: COLORREF = rgb(0xA0, 0xA6, 0xAF);
+pub const AMBER: COLORREF = rgb(0xE3, 0xA3, 0x2B);
 const AMBER_DK: COLORREF = rgb(0x7A, 0x4E, 0x08);
 const AMBER_PALE: COLORREF = rgb(0xF2, 0xDE, 0xB2);
-const RED: COLORREF = rgb(0xF0, 0x80, 0x6A);
+pub const RED: COLORREF = rgb(0xF0, 0x80, 0x6A);
 const TXT: COLORREF = rgb(0x1A, 0x1D, 0x21);
 
 const WM_TRAY: u32 = crate::win::WM_APP + 2;
 const WM_CAPTURED: u32 = crate::win::WM_APP + 3;
+const WM_UPDATE: u32 = crate::win::WM_APP + 4;
 const WM_SHOWPANEL: u32 = crate::win::WM_APP + 5;
 
 const WM_TRIGGER: u32 = engine::WM_TRIGGER;
@@ -240,6 +241,9 @@ pub struct App {
     hover: i32,
     pressed: i32,
     focus_edit: i32,
+    // Set while SetWindowTextW is writing drafts into the edit boxes, so the resulting
+    // EN_CHANGE notifications do not read the boxes back and clobber the draft.
+    loading: bool,
     motion: Option<Motion>,
     capturing: bool,
     hook: HANDLE,
@@ -253,6 +257,7 @@ pub struct App {
     hot_until: u64,
     icon_is_hot: bool,
     bubble_enabled: bool,
+    updater: crate::update::Updater,
     scale: f32,
     exe: String,
     quitting: bool,
@@ -286,6 +291,7 @@ impl App {
             hover: 0,
             pressed: 0,
             focus_edit: -1,
+            loading: false,
             motion: None,
             capturing: false,
             hook: std::ptr::null_mut(),
@@ -299,12 +305,18 @@ impl App {
             hot_until: 0,
             icon_is_hot: false,
             bubble_enabled: true,
+            updater: crate::update::Updater::new(),
             scale,
             exe,
             quitting: false,
         };
         app.create_edits();
         app.add_tray();
+        // Startup check runs on a worker thread and fails silently, so a slow or
+        // unavailable network never delays the panel.
+        if app.updater.prefs().auto_check {
+            app.updater.check(hwnd as usize, false);
+        }
         app
     }
 
@@ -435,17 +447,28 @@ impl App {
     }
 
     fn sync_from_edits(&mut self) {
-        let program = self.edit_text(0);
-        let args = self.edit_text(1);
-        let target = self.edit_text(2);
+        if self.loading {
+            return;
+        }
+        // Only the boxes shown for the current action kind belong to this key. The hidden
+        // ones still hold text from whichever key was edited before, so reading them all
+        // would copy another key's path into this draft.
+        let kind = self.draft[self.selected].kind;
+        let program = if kind == Kind::Launch { self.edit_text(0) } else { String::new() };
+        let args = if kind == Kind::Launch { self.edit_text(1) } else { String::new() };
+        let target = if kind == Kind::Open { self.edit_text(2) } else { String::new() };
         let d = &mut self.draft[self.selected];
-        d.program = program;
-        d.args = args;
-        d.target = target;
+        if kind == Kind::Launch {
+            d.program = program;
+            d.args = args;
+        } else if kind == Kind::Open {
+            d.target = target;
+        }
     }
 
     fn load_draft_to_edits(&mut self) {
         let d = self.draft[self.selected].clone();
+        self.loading = true;
         unsafe {
             let p = wide(&d.program);
             let a = wide(&d.args);
@@ -454,6 +477,7 @@ impl App {
             SetWindowTextW(self.edits[1], a.as_ptr());
             SetWindowTextW(self.edits[2], t.as_ptr());
         }
+        self.loading = false;
     }
 
     fn place_edits(&mut self) {
@@ -496,6 +520,9 @@ impl App {
     fn set_kind(&mut self, k: Kind) {
         self.sync_from_edits();
         self.draft[self.selected].kind = k;
+        // The boxes now carry text from the previous kind; reload so each one is
+        // showing exactly what the draft holds for the new kind.
+        self.load_draft_to_edits();
         self.place_edits();
         self.invalidate();
     }
@@ -629,15 +656,14 @@ impl App {
         if !pick_file(self.hwnd, title, filter, &mut path) {
             return;
         }
-        let idx = match kind {
-            Kind::Launch => 0,
-            _ => 2,
-        };
-        unsafe {
-            let w = wide(&path);
-            SetWindowTextW(self.edits[idx], w.as_ptr());
+        // Write through the draft, then let load_draft_to_edits place the text in the box
+        // that belongs to the current kind.
+        match kind {
+            Kind::Launch => self.draft[self.selected].program = path,
+            Kind::Open => self.draft[self.selected].target = path,
+            _ => return,
         }
-        self.sync_from_edits();
+        self.load_draft_to_edits();
         self.invalidate();
     }
 
@@ -671,14 +697,62 @@ impl App {
         }
     }
 
+    fn check_updates(&mut self, manual: bool) {
+        let state = self.updater.state();
+        match state {
+            crate::update::State::Available(rel) => {
+                crate::updateui::show(self.inst, self.scale, &self.updater as *const _, &rel);
+            }
+            crate::update::State::Idle => {
+                self.updater.check(self.hwnd as usize, manual);
+                if manual {
+                    log("正在检查更新");
+                }
+            }
+            crate::update::State::UpToDate(msg) if manual => {
+                let text = wide(&format!("检查更新\n\n{}", msg));
+                let cap = wide("S198 按键映射");
+                unsafe {
+                    MessageBoxW(self.hwnd, text.as_ptr(), cap.as_ptr(), 0x0000_0040);
+                }
+            }
+            crate::update::State::Failed(err) if manual => {
+                let text = wide(&format!("检查更新失败\n\n{}", err));
+                let cap = wide("S198 按键映射");
+                unsafe {
+                    MessageBoxW(self.hwnd, text.as_ptr(), cap.as_ptr(), 0x0000_0030);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Called when a worker reports update progress; shows the prompt once a newer
+    /// version is known.
+    fn on_update_state(&mut self) {
+        if let crate::update::State::Available(rel) = self.updater.state() {
+            let prefs = self.updater.prefs();
+            // "Later" suppresses the prompt for this version in this session only.
+            if prefs.later_version == rel.version {
+                return;
+            }
+            crate::updateui::show(self.inst, self.scale, &self.updater as *const _, &rel);
+        }
+    }
+
     fn tray_menu(&mut self) {
         unsafe {
             let menu = CreatePopupMenu();
             let open = wide("打开面板");
             let auto = wide(if self.autostart { "开机启动  ✓" } else { "开机启动" });
+            let upd = wide(&format!("检查更新（v{}）", crate::update::APP_VERSION));
+            let uauto = wide(if self.updater.prefs().auto_check { "启动时自动检查更新  ✓" } else { "启动时自动检查更新" });
             let quit = wide("退出");
             AppendMenuW(menu, MF_STRING, 1, open.as_ptr());
             AppendMenuW(menu, MF_STRING, 2, auto.as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            AppendMenuW(menu, MF_STRING, 4, upd.as_ptr());
+            AppendMenuW(menu, MF_STRING, 5, uauto.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, 3, quit.as_ptr());
             let p = cursor_pos();
@@ -695,6 +769,11 @@ impl App {
             match cmd {
                 1 => self.show_panel(),
                 2 => self.toggle_autostart(),
+                4 => self.check_updates(true),
+                5 => {
+                    let next = !self.updater.prefs().auto_check;
+                    self.updater.set_auto_check(next);
+                }
                 3 => {
                     self.quitting = true;
                     PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -834,7 +913,7 @@ impl App {
 
         // ---- Left body
         pen.text_left("S198 按键映射", lay.rail_name.left, lay.rail_name.top, lay.rail_name.w(), lay.rail_name.h(), FAM_UI, pxf(19.0, scale), 700, PAPER);
-        pen.text_left("WKB-NUC-F198", lay.rail_sub.left, lay.rail_sub.top, lay.rail_sub.w(), lay.rail_sub.h(), FAM_MONO, pxf(12.0, scale), 400, DIM_DARK);
+        pen.text_left(&format!("WKB-NUC-F198 · v{}", crate::update::APP_VERSION), lay.rail_sub.left, lay.rail_sub.top, lay.rail_sub.w(), lay.rail_sub.h(), FAM_MONO, pxf(12.0, scale), 400, DIM_DARK);
 
         for i in 0..5 {
             let cell = lay.cells[i];
@@ -1146,7 +1225,7 @@ fn draw_keycap(pen: &mut Pen, lay: &Layout, legend: &str, action: &str, unbound:
     pen.fill(&tip, DIM_INK);
 }
 
-fn pxf(px: f32, scale: f32) -> i32 {
+pub fn pxf(px: f32, scale: f32) -> i32 {
     (px * scale).round().max(8.0) as i32
 }
 
@@ -1414,6 +1493,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             let ptr = Box::into_raw(app);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
             let app = &mut *ptr;
+            app.load_draft_to_edits();
             app.place_edits();
             0
         }
@@ -1611,6 +1691,13 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
             0
         }
+        WM_UPDATE => {
+            let p = app_ptr(hwnd);
+            if !p.is_null() {
+                (*p).on_update_state();
+            }
+            0
+        }
         WM_TRIGGER => {
             let p = app_ptr(hwnd);
             if !p.is_null() {
@@ -1767,7 +1854,7 @@ pub fn create_window(inst: HINSTANCE, icon: HICON, scale: f32, start_hidden: boo
         let y = ((sw / 9) * 2).max(0);
 
         let cls = wide(CLASS_NAME);
-        let title = wide("S198 按键映射");
+        let title = wide(&format!("S198 按键映射 · v{}", crate::update::APP_VERSION));
         let hwnd = CreateWindowExW(
             0,
             cls.as_ptr(),

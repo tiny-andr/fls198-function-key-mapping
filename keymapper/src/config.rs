@@ -221,28 +221,50 @@ impl Config {
 // --------------------------------------------------------------------- JSON
 
 #[derive(Debug, Clone)]
-enum Json {
+pub enum Json {
     Null,
     Bool(#[allow(dead_code)] bool),
-    Num(#[allow(dead_code)] f64),
+    Num(f64),
     Str(String),
     Arr(Vec<Json>),
     Obj(Vec<(String, Json)>),
 }
 
 impl Json {
-    fn get(&self, key: &str) -> Option<&Json> {
+    pub fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Obj(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
-    fn as_str(&self) -> Option<&str> {
+    pub fn as_str(&self) -> Option<&str> {
         match self {
             Json::Str(s) => Some(s),
             _ => None,
         }
     }
+    pub fn as_num(&self) -> Option<f64> {
+        match self {
+            Json::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+    pub fn as_arr(&self) -> Option<&[Json]> {
+        match self {
+            Json::Arr(a) => Some(a),
+            _ => None,
+        }
+    }
+}
+
+pub fn parse_json(text: &str) -> Option<Json> {
+    let mut p = Parser::new(text);
+    let v = p.value()?;
+    p.ws();
+    if p.i != p.b.len() {
+        return None;
+    }
+    Some(v)
 }
 
 struct Parser<'a> {

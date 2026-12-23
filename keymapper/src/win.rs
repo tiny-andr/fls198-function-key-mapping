@@ -306,6 +306,8 @@ pub const WH_KEYBOARD_LL: i32 = 13;
 pub const HC_ACTION: i32 = 0;
 
 pub const DT_LEFT: u32 = 0x0000;
+pub const DT_TOP: u32 = 0x0000;
+pub const DT_EDITCONTROL: u32 = 0x2000;
 pub const DT_CENTER: u32 = 0x0001;
 pub const DT_RIGHT: u32 = 0x0002;
 pub const DT_VCENTER: u32 = 0x0004;

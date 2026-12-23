@@ -7,7 +7,11 @@
 
 mod config;
 mod engine;
+mod net;
+mod sha256;
 mod ui;
+mod update;
+mod updateui;
 mod win;
 
 use win::*;
