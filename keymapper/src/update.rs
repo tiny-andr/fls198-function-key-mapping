@@ -123,6 +123,11 @@ impl Updater {
             .name("update-check".into())
             .spawn(move || {
                 let result = fetch_manifest(&stop);
+                match &result {
+                    Ok(Manifest::Newer(r)) => win::log(&format!("更新检查：发现 {}（手动={}）", r.version, manual)),
+                    Ok(Manifest::UpToDate(m)) => win::log(&format!("更新检查：{}", m)),
+                    Err(e) => win::log(&format!("更新检查失败（手动={}）：{}", manual, e)),
+                }
                 let next = match result {
                     Ok(Manifest::Newer(rel)) => {
                         let p = prefs.lock().unwrap().clone();

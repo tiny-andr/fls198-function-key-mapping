@@ -230,8 +230,10 @@ pub fn show(inst: HINSTANCE, scale: f32, updater: *const Updater, release: &Rele
         wc2.hInstance = inst;
         wc2.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW as usize as *const u16);
         wc2.lpszClassName = cls.as_ptr();
-        if RegisterClassW(&wc2) == 0 {
-            // Class already registered from an earlier prompt; that is fine.
+        RegisterClassW(&wc2);
+        let err = GetLastError();
+        if err != 1410 && err != 0 {
+            log(&format!("更新提示窗口类注册失败，GetLastError={}", err));
         }
 
         let mut work = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -272,6 +274,7 @@ pub fn show(inst: HINSTANCE, scale: f32, updater: *const Updater, release: &Rele
         );
         if hwnd.is_null() {
             drop(Box::from_raw(ptr));
+            log(&format!("更新提示窗口创建失败，GetLastError={}", GetLastError()));
             return;
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
