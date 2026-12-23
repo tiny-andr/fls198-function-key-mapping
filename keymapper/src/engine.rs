@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const WM_TRIGGER: u32 = win::WM_APP + 1;
 
@@ -22,6 +22,11 @@ const CMD_CLOSE_DEVICE: u32 = 8;
 const CMD_GET_DEV_INFO: u32 = 16;
 
 const SERVICE_STATE: &str = "C:\\ProgramData\\S198\\wkb-app\\service-state";
+
+// The service drops an idle control connection after ~120s. A cheap request well inside
+// that window keeps the channel open; if it fails, the link is rebuilt.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+const EVENT_POLL: Duration = Duration::from_millis(200);
 
 const OPEN_BODY: &str = r#"{"args": [{"usage": 0, "pid": 40961, "vid": 1332, "usage_page": 1}, {"usage": 0, "pid": 41208, "vid": 1046, "usage_page": 1}]}"#;
 
@@ -202,7 +207,7 @@ fn open_link(port: u16) -> Result<(Link, String, String), String> {
     if st != 0 {
         return Err(format!("事件订阅失败（status {}）", st));
     }
-    let _ = lst.set_read_timeout(Some(Duration::from_millis(200)));
+    let _ = lst.set_read_timeout(Some(EVENT_POLL));
     Ok((Link { ctl, lst }, product, firmware))
 }
 
@@ -393,13 +398,32 @@ fn run(hwnd: usize, status: Arc<Mutex<Status>>, actions: Arc<Mutex<[Action; 5]>>
         *status.lock().unwrap() = Status::Ready { port, product, firmware };
 
         let mut hdr = [0u8; 16];
+        let mut last_beat = Instant::now();
         loop {
             if stop.load(Ordering::SeqCst) {
                 break;
             }
             match link.lst.read_exact(&mut hdr) {
                 Ok(()) => {}
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => continue,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {
+                    // Idle tick: keep the control connection from being reaped, and notice
+                    // when the service has already dropped it.
+                    if last_beat.elapsed() >= HEARTBEAT_INTERVAL {
+                        last_beat = Instant::now();
+                        match send_request(&mut link.ctl, CMD_GET_DEV_INFO, b"") {
+                            Ok((0, _)) => {}
+                            Ok((st, _)) => {
+                                win::log(&format!("心跳返回异常状态 {}，重建通道", st));
+                                break;
+                            }
+                            Err(e) => {
+                                win::log(&format!("心跳失败：{}，重建通道", e));
+                                break;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 Err(e) => {
                     win::log(&format!("事件连接中断：{}", e));
                     *status.lock().unwrap() = Status::Failed(format!("事件连接中断：{}", e));
