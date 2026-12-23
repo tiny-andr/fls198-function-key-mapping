@@ -86,23 +86,22 @@ fn port_of(url: &str) -> u16 {
 }
 
 pub struct GetError {
-    pub status: u32,
     pub detail: String,
 }
 
 /// Performs a blocking HTTPS GET with a 10s budget and returns the body on 200.
 /// The caller is responsible for running this off the UI thread.
 pub fn get(url: &str, max_body: usize) -> Result<Vec<u8>, GetError> {
-    let (_host, _path) = split_https(url).ok_or(GetError { status: 0, detail: "不是 https 地址".into() })?;
+    let (_host, _path) = split_https(url).ok_or(GetError { detail: "不是 https 地址".into() })?;
     unsafe {
         let agent = wide("S198Keymapper");
         let session = WinHttpOpen(agent.as_ptr(), 0, std::ptr::null(), std::ptr::null(), 0);
         if session.is_null() {
-            return Err(GetError { status: 0, detail: "WinHTTP 初始化失败".into() });
+            return Err(GetError { detail: "WinHTTP 初始化失败".into() });
         }
         let fail = |session: *mut c_void, detail: String| {
             WinHttpCloseHandle(session);
-            GetError { status: 0, detail }
+            GetError { detail }
         };
         if WinHttpSetTimeouts(session, 5000, 5000, 8000, 10000) == 0 {
             return Err(fail(session, "设置超时失败".into()));
@@ -143,14 +142,14 @@ unsafe fn fetch(session: *mut c_void, connect: *mut c_void, path: &str, max_body
         WINHTTP_FLAG_SECURE,
     );
     if req.is_null() {
-        return Err(GetError { status: 0, detail: "创建请求失败".into() });
+        return Err(GetError { detail: "创建请求失败".into() });
     }
     let result = (|| {
         if WinHttpSendRequest(req, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, 0) == 0 {
-            return Err(GetError { status: 0, detail: "发送请求失败".into() });
+            return Err(GetError { detail: "发送请求失败".into() });
         }
         if WinHttpReceiveResponse(req, std::ptr::null_mut()) == 0 {
-            return Err(GetError { status: 0, detail: "接收响应失败".into() });
+            return Err(GetError { detail: "接收响应失败".into() });
         }
         let mut code: u32 = 0;
         let mut len: u32 = 4;
@@ -164,23 +163,23 @@ unsafe fn fetch(session: *mut c_void, connect: *mut c_void, path: &str, max_body
             &mut idx,
         );
         if ok == 0 {
-            return Err(GetError { status: 0, detail: "读取状态码失败".into() });
+            return Err(GetError { detail: "读取状态码失败".into() });
         }
         if code != 200 {
-            return Err(GetError { status: code, detail: format!("HTTP {}", code) });
+            return Err(GetError { detail: format!("HTTP {}", code) });
         }
         let mut out: Vec<u8> = Vec::new();
         loop {
             let mut buf = vec![0u8; 16 * 1024];
             let mut read: u32 = 0;
             if WinHttpReadData(req, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut read) == 0 {
-                return Err(GetError { status: code, detail: "下载中断".into() });
+                return Err(GetError { detail: "下载中断".into() });
             }
             if read == 0 {
                 break;
             }
             if out.len() + read as usize > max_body {
-                return Err(GetError { status: code, detail: "响应超过大小上限".into() });
+                return Err(GetError { detail: "响应超过大小上限".into() });
             }
             out.extend_from_slice(&buf[..read as usize]);
         }
