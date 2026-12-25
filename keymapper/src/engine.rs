@@ -458,6 +458,20 @@ fn run(hwnd: usize, status: Arc<Mutex<Status>>, actions: Arc<Mutex<[Action; 5]>>
                 }
             } else if param.starts_with("::KMHID:") {
                 win::log(&format!("设备事件：{}", param));
+                // The service can report DEVICE CONNECTED after we already pushed the
+                // filter config (e.g. right after a service restart); that resets the
+                // filter. Re-push the filter on the control connection (idempotent).
+                if param.contains("DEVICE CONNECTED") {
+                    let filter = hex_bytes(FILTER_HEX);
+                    let cfg = send_request(&mut link.ctl, CMD_CONFIG_FILTER, &filter);
+                    let en = send_request(&mut link.ctl, CMD_ENABLE_FILTER, b"{\"mouse_swap_button\": 0}");
+                    if matches!((cfg, en), (Ok((0, _)), Ok((0, _)))) {
+                        win::log("设备已连接，重新下发过滤配置");
+                    } else {
+                        win::log("设备已连接，重新下发过滤配置失败，重建通道");
+                        break;
+                    }
+                }
             }
         }
         drop(link);

@@ -4,8 +4,10 @@
 
 ![S198 顶部的 P1–P5 五个独立键](docs/images/keyboard-p1-p5.jpg)
 
-- 单文件 `keymapper.exe`，约 **335 KB**，常驻内存约 **16 MB**，无控制台窗口。
+- 主程序 `keymapper.exe`，约 **350 KB**，常驻内存约 **16 MB**，无控制台窗口。
 - Rust + 原生 Win32，**零第三方依赖**，不装运行库。
+- 随程序附带 `wkb/`（4 个文件，约 1.5 MB）：键盘服务 `wkbsvc.exe` 及其运行库、配置。首次运行弹 UAC 授权后自动注册 `wkb-service` 指向随附副本，**无需安装官方 Keyboard Engine 软件**。源码副本在 `keymapper/vendor/wkb/`，由安装包一并装到 `{app}\wkb\`。
+- 标准安装包：运行根目录 `build.bat`（`cargo build --release` → 清空 `dist/` → Inno Setup 6 编译根目录 `keymapper.iss`），**`dist/` 每次构建后只含一个 `keymapper-Setup-<版本>.exe`**。安装到 Program Files，安装时直接注册 `wkb-service`，卸载时清理服务；带键盘图标 `icon.ico`。发布清单在 `release/latest.json`。
 - 背光与指示灯保持正常（用官方服务的「过滤模式」，不进入会让灯闪的测试模式）。
 
 ## 一、这 5 个键是什么
@@ -68,8 +70,8 @@ P2–P5 在普通模式下不产生任何标准 Windows 键盘事件，只有官
 
 ## 四、配置文件
 
-和 exe 同目录的 `config.json`。不存在会自动生成。目录不可写时回落到
-`%APPDATA%\S198Keymapper\config.json`。
+优先 exe 同目录的 `config.json`；目录不可写（例如装进 Program Files）时固定使用
+`%APPDATA%\S198Keymapper\config.json`。不存在会自动生成默认配置。
 
 ```json
 {
@@ -126,13 +128,13 @@ P2–P5 在普通模式下不产生任何标准 Windows 键盘事件，只有官
 
 如果只有 `CONNECTED` 而按键无记录：
 
-- 官方服务没在跑（`wkbsvc.exe`），或键盘没插在同一个 USB 口上（换口后服务要重新识别）；
+- 随附的 `wkb-service` 没在跑，或键盘没插在同一个 USB 口上（换口后服务要重新识别）；托盘右键 →「安装内置服务」可重新注册并启动（需管理员授权）；
 - 官方 GUI 正开着并占用设备 —— 关掉它再试；
-- 本程序被强杀过，键盘停在过滤状态 —— 重新运行一次本程序，或打开一次官方 GUI 恢复。
+- 本程序被强杀过，键盘停在过滤状态 —— 重新运行一次本程序恢复。
 
 ## 七、已知限制
 
-- 依赖官方 `wkb-service`。驱动卸载或服务停止，本程序只能提示「未找到官方驱动服务」。
+- 依赖随附的 `wkb/` 服务文件与 `wkb-service`；服务文件缺失或服务停止时，本程序只能提示「未找到官方驱动服务」。
 - 不要和官方 Keyboard Engine GUI 同时操作同一设备。
 - 强杀进程（任务管理器结束任务）不会走清理流程，键盘可能保持过滤状态；按上一节「日志与排错」的方法恢复。
 - 过滤器只覆盖这 5 个键，其他按键不受影响。

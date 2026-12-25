@@ -8,6 +8,7 @@
 mod config;
 mod engine;
 mod net;
+mod service;
 mod sha256;
 mod ui;
 mod update;
@@ -17,6 +18,10 @@ mod win;
 use win::*;
 
 fn main() {
+    if std::env::args().any(|a| a == "--install-service") {
+        service::elevated_install_entry();
+        return;
+    }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -41,14 +46,31 @@ fn main() {
         let icon = make_icon(scale);
         log_init(&config::log_path());
         log(&format!("启动，缩放 {}", scale));
-        if !ui::ensure_class(inst, icon) {
-            log("注册窗口类失败");
-            return;
-        }
 
         // --tray: start silently into the tray at logon (no panel).
         let args: Vec<String> = std::env::args().collect();
         let start_hidden = args.iter().any(|a| a == "--tray" || a == "--hidden");
+
+        // Ensure the bundled wkb-service is installed and running before the engine connects.
+        if service::needs_install() {
+            if start_hidden {
+                log("内置服务未就绪，可通过托盘菜单安装");
+            } else {
+                let text = wide("需要随程序附带的 S198 键盘服务才能读取 P1–P5 按键。\n\n是否立即安装？安装时会请求管理员授权。");
+                let cap = wide("S198 按键映射");
+                if MessageBoxW(std::ptr::null_mut(), text.as_ptr(), cap.as_ptr(), 0x0000_0004 | 0x0000_0020) == 6 {
+                    match service::request_install() {
+                        Ok(()) => log("内置服务安装完成"),
+                        Err(e) => log(&format!("内置服务安装未完成：{}", e)),
+                    }
+                }
+            }
+        }
+
+        if !ui::ensure_class(inst, icon) {
+            log("注册窗口类失败");
+            return;
+        }
 
         let hwnd = ui::create_window(inst, icon, scale, start_hidden);
         if hwnd.is_null() {

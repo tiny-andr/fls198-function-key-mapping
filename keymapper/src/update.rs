@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub const APP_VERSION: &str = "0.0.1";
+pub const APP_VERSION: &str = "0.0.3";
 pub const MANIFEST_URL: &str = "https://github.com/tiny-andr/fls198-function-key-mapping/releases/latest/download/latest.json";
 
 const MAX_MANIFEST: usize = 512 * 1024;

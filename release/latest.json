@@ -1,0 +1,14 @@
+{
+  "version": "0.0.3",
+  "notes": "程序与安装包加入键盘图标（开始菜单/桌面/任务栏/安装向导）。\n- 随附 wkb/ 服务文件，安装时直接注册 wkb-service，无需官方 Keyboard Engine\n- 托盘式 P1–P5 按键映射：组合键 / 启动程序 / 打开网址\n- 控制连接心跳保活，空闲不掉键\n- 更新下载完整安装包，校验 size 与 sha256 后静默安装",
+  "assets": [
+    {
+      "platform": "windows",
+      "arch": "x64",
+      "name": "keymapper-Setup-0.0.3.exe",
+      "size": 2750667,
+      "url": "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download/v0.0.3/keymapper-Setup-0.0.3.exe",
+      "sha256": "8e009d9d503eba54d3e50992cd4d17afc404952d2fbf3c1970499e3b98636f73"
+    }
+  ]
+}

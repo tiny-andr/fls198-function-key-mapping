@@ -42,7 +42,6 @@ const TIMER_HEART: usize = 4;
 
 const HIT_CELL: i32 = 100;
 const HIT_SEG: i32 = 200;
-const HIT_TEST: i32 = 300;
 const HIT_SAVE: i32 = 301;
 const HIT_RECORD: i32 = 302;
 const HIT_CLEAR: i32 = 303;
@@ -747,12 +746,19 @@ impl App {
             let auto = wide(if self.autostart { "开机启动  ✓" } else { "开机启动" });
             let upd = wide(&format!("检查更新（v{}）", crate::update::APP_VERSION));
             let uauto = wide(if self.updater.prefs().auto_check { "启动时自动检查更新  ✓" } else { "启动时自动检查更新" });
+            let svc_ready = !crate::service::needs_install();
+            let svc = wide(if svc_ready {
+                "内置服务已就绪  ✓"
+            } else {
+                "安装内置服务（需管理员）"
+            });
             let quit = wide("退出");
             AppendMenuW(menu, MF_STRING, 1, open.as_ptr());
             AppendMenuW(menu, MF_STRING, 2, auto.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, 4, upd.as_ptr());
             AppendMenuW(menu, MF_STRING, 5, uauto.as_ptr());
+            AppendMenuW(menu, MF_STRING | if svc_ready { MF_GRAYED } else { 0 }, 6, svc.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, 3, quit.as_ptr());
             let p = cursor_pos();
@@ -774,6 +780,12 @@ impl App {
                     let next = !self.updater.prefs().auto_check;
                     self.updater.set_auto_check(next);
                 }
+                6 => {
+                    std::thread::spawn(|| match crate::service::request_install() {
+                        Ok(()) => log("内置服务安装完成"),
+                        Err(e) => log(&format!("内置服务安装未完成：{}", e)),
+                    });
+                }
                 3 => {
                     self.quitting = true;
                     PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -794,9 +806,6 @@ impl App {
             if lay.segs[i].contains(x, y) {
                 return HIT_SEG + i as i32;
             }
-        }
-        if lay.btn_test.contains(x, y) {
-            return HIT_TEST;
         }
         if lay.btn_save.contains(x, y) {
             return HIT_SAVE;
@@ -838,8 +847,6 @@ impl App {
                 _ => Kind::Open,
             };
             self.set_kind(k);
-        } else if hit == HIT_TEST {
-            self.test_action();
         } else if hit == HIT_SAVE {
             self.save();
         } else if hit == HIT_RECORD {
@@ -1050,36 +1057,7 @@ impl App {
             pen.hline(lay.said_rule.left, lay.said_rule.top, lay.said_rule.w(), HAIR, 1);
         }
 
-        // Keycap: what this key looks like right now (printed legend + the job assigned to it).
-        pen.hline(lay.cap_rule.left, lay.cap_rule.top, lay.cap_rule.w(), HAIR, 1);
-        pen.text_left("这个键", lay.cap_label.left, lay.cap_label.top, lay.cap_label.w(), lay.cap_label.h(), FAM_UI, pxf(13.0, scale), 700, DIM_INK);
-        draw_keycap(&mut pen, &lay, &KEY_NAMES[selected], &cur_summary, matches!(cur, Action::None), scale);
-        let note_x = lay.cap_note.left;
-        let note_top = lay.cap_note.top;
-        let expr = match &cur {
-            Action::None => "不产生任何输出".to_string(),
-            Action::Combo(v) => {
-                let t = config::display_combo(v);
-                format!("按下后立即发送 {}", t)
-            }
-            Action::Launch { program, .. } => {
-                let base = program.rsplit(['\\', '/']).next().unwrap_or(program);
-                format!("按下后启动 {}", base)
-            }
-            Action::Open(t) => format!("按下后打开 {}", t),
-        };
-        let e = pen.fit(&expr, FAM_UI, pxf(14.0, scale), 400, lay.cap_note.w());
-        pen.text_left(&e, note_x, note_top, lay.cap_note.w(), lay.s24, FAM_UI, pxf(14.0, scale), 400, TXT);
-        let nav = "点左边的格子换键 · Ctrl+1…5 · Ctrl+S 保存 · Ctrl+T 试一下";
-        let n = pen.fit(nav, FAM_UI, pxf(12.0, scale), 400, lay.cap_note.w());
-        pen.text_left(&n, note_x, note_top + lay.s26, lay.cap_note.w(), lay.s18, FAM_UI, pxf(12.0, scale), 400, DIM_INK);
-
         pen.hline(lay.foot_rule.left, lay.foot_rule.top, lay.foot_rule.w(), HAIR, 1);
-        // Try it
-        let test_hot = hover == HIT_TEST;
-        pen.fill(&lay.btn_test, if test_hot { PAPER_2 } else { PAPER });
-        pen.frame(&lay.btn_test, if test_hot { INK } else { HAIR }, 1);
-        pen.text_mid("试一下", lay.btn_test.left, lay.btn_test.top, lay.btn_test.w(), lay.btn_test.h(), FAM_UI, pxf(14.0, scale), 700, INK);
         // Save and apply
         let save_hot = hover == HIT_SAVE;
         pen.fill(&lay.btn_save, if save_hot { rgb(0x26, 0x2B, 0x31) } else { INK });
@@ -1198,33 +1176,6 @@ fn cw_sep_x(auto_box: RECT) -> i32 {
     auto_box.left - 22
 }
 
-/// Draws a life-size keycap: ink body, paper-white legend, front wall, like a key sitting on a desk.
-fn draw_keycap(pen: &mut Pen, lay: &Layout, legend: &str, action: &str, unbound: bool, scale: f32) {
-    let r = lay.cap_shape;
-    let wall = lay.s10.max(6);
-    let shadow = rect(r.left + lay.s3, r.top + lay.s7, r.w(), r.h() - lay.s7);
-    pen.fill(&shadow, PAPER_3);
-    let face = rect(r.left, r.top, r.w(), r.h() - wall);
-    let base = rect(r.left, r.top + lay.s5, r.w(), r.h() - lay.s5);
-    pen.fill(&base, rgb(0x0A, 0x0C, 0x0E));
-    pen.fill(&face, INK);
-    // Light-facing edges on the left of the top face and along the top rim
-    pen.vline(face.left, face.top + lay.s2, face.h() - lay.s6, rgb(0x33, 0x39, 0x41), 1);
-    pen.hline(face.left, face.top, face.w(), rgb(0x2E, 0x34, 0x3B), 1);
-    pen.text_left(legend, face.left + lay.s14, face.top + lay.s6, face.w() - lay.s24, lay.s30, FAM_MONO, pxf(20.0, scale), 700, PAPER);
-    let fit = pen.fit(action, FAM_UI, pxf(13.0, scale), 400, face.w() - lay.s24);
-    pen.text_left(&fit, face.left + lay.s14, face.top + lay.s38, face.w() - lay.s24, lay.s20, FAM_UI, pxf(13.0, scale), 400, if unbound { DIM_DARK } else { AMBER });
-    // Arrow: key -> action
-    let a = lay.cap_arrow;
-    let mid = a.top + a.h() / 2;
-    let t = lay.s2.max(1);
-    pen.hline(a.left, mid - t / 2, a.w() - lay.s11, DIM_INK, t);
-    pen.hline(a.left, mid - lay.s4, lay.s4, DIM_INK, t);
-    pen.hline(a.left + lay.s2, mid + lay.s3, lay.s4, DIM_INK, t);
-    let tip = rect(a.right - lay.s11, mid - lay.s5, lay.s3.max(1), lay.s11);
-    pen.fill(&tip, DIM_INK);
-}
-
 pub fn pxf(px: f32, scale: f32) -> i32 {
     (px * scale).round().max(8.0) as i32
 }
@@ -1307,15 +1258,9 @@ struct Layout {
     btn_clear: RECT,
     said: RECT,
     said_rule: RECT,
-    cap_rule: RECT,
-    cap_label: RECT,
-    cap_shape: RECT,
-    cap_arrow: RECT,
-    cap_note: RECT,
     none_text: RECT,
     none_sub: RECT,
     foot_rule: RECT,
-    btn_test: RECT,
     btn_save: RECT,
     dirty: RECT,
     bar: RECT,
@@ -1330,23 +1275,17 @@ struct Layout {
     s4: i32,
     s5: i32,
     s6: i32,
-    s7: i32,
     s8: i32,
     s9: i32,
-    s10: i32,
     s11: i32,
     s12: i32,
     s14: i32,
     s16: i32,
     s18: i32,
-    s20: i32,
     s24: i32,
-    s26: i32,
     s28: i32,
-    s30: i32,
     s32: i32,
     s34: i32,
-    s38: i32,
     s40: i32,
     s44: i32,
     s46: i32,
@@ -1375,8 +1314,6 @@ impl Layout {
 
         let field_h = s(40);
         let fw = content_w - s(216);
-        let cap_w = s(150);
-        let cap_h = s(68);
 
         // Field sequence: combo/open take one row, launch takes two
         let (field1, field2, next_y) = match kind {
@@ -1394,12 +1331,6 @@ impl Layout {
         // Explanation block (what this key does), right after the fields
         let said = rect(content_x, next_y, content_w, s(46));
         let said_rule = rect(content_x, next_y - s(10), content_w, 1);
-        // Keycap area
-        let cap_rule = rect(content_x, said.bottom + s(14), content_w, 1);
-        let cap_label = rect(content_x, said.bottom + s(24), s(200), s(20));
-        let cap_shape = rect(content_x, said.bottom + s(46), cap_w, cap_h);
-        let cap_arrow = rect(content_x + cap_w + s(16), said.bottom + s(54), s(30), s(40));
-        let cap_note = rect(content_x + cap_w + s(54), said.bottom + s(44), content_w - cap_w - s(62), s(60));
 
         Layout {
             rail: rect(0, 0, rail_w, ch - bar_h),
@@ -1428,16 +1359,10 @@ impl Layout {
             btn_clear: rect(content_x + fw + s(12) + s(108), field1.top, s(72), field_h),
             said,
             said_rule,
-            cap_rule,
-            cap_label,
-            cap_shape,
-            cap_arrow,
-            cap_note,
             none_text: rect(content_x, s(240), content_w, s(26)),
             none_sub: rect(content_x, s(272), content_w, s(22)),
             foot_rule: rect(content_x, ch - bar_h - s(86), content_w, 1),
-            btn_test: rect(content_x, ch - bar_h - s(72), s(100), s(40)),
-            btn_save: rect(content_x + s(112), ch - bar_h - s(72), s(160), s(40)),
+            btn_save: rect(content_x, ch - bar_h - s(72), s(160), s(40)),
             dirty: rect(content_x + content_w - s(240), ch - bar_h - s(72), s(240), s(40)),
             bar: rect(0, ch - bar_h, cw, bar_h),
             dot: rect(s(24), ch - bar_h + s(28), s(7), s(7)),
@@ -1450,23 +1375,17 @@ impl Layout {
             s4: s(4),
             s5: s(5),
             s6: s(6),
-            s7: s(7),
             s8: s(8),
             s9: s(9),
-            s10: s(10),
             s11: s(11),
             s12: s(12),
             s14: s(14),
             s16: s(16),
             s18: s(18),
-            s20: s(20),
             s24: s(24),
-            s26: s(26),
             s28: s(28),
-            s30: s(30),
             s32: s(32),
             s34: s(34),
-            s38: s(38),
             s40: s(40),
             s44: s(44),
             s46: s(46),
@@ -1531,7 +1450,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 }
                 if h >= HIT_CELL && h < HIT_CELL + 5 {
                     set_cursor(IDC_HAND);
-                } else if h >= HIT_SEG || (h >= HIT_TEST && h <= HIT_AUTO + 1) {
+                } else if h >= HIT_SEG || (h >= HIT_SAVE && h <= HIT_AUTO + 1) {
                     set_cursor(IDC_HAND);
                 } else if h == 0 {
                     set_cursor(IDC_ARROW);

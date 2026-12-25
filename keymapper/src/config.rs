@@ -578,8 +578,20 @@ pub fn config_path() -> std::path::PathBuf {
     config_dir().join("config.json")
 }
 
+/// Log beside the exe when writable; otherwise fall back to %LOCALAPPDATA%\S198Keymapper
+/// (Program Files installs are not writable for normal users).
 pub fn log_path() -> std::path::PathBuf {
-    app_dir().join("keymapper.log")
+    let dir = app_dir();
+    let probe = dir.join(".write-test");
+    let _ = std::fs::remove_file(&probe);
+    if std::fs::write(&probe, b"1").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        return dir.join("keymapper.log");
+    }
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+    let d = std::path::PathBuf::from(local).join("S198Keymapper");
+    let _ = std::fs::create_dir_all(&d);
+    d.join("keymapper.log")
 }
 
 pub fn load() -> Config {
