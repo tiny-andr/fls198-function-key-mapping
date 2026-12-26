@@ -17,7 +17,7 @@
 #define AppId "{{7D2C4E19-9B63-4A8F-8E21-5C3A6F1B9D40}"
 #define AppName "S198 Keymapper"
 #ifndef AppVersion
-#define AppVersion "0.0.3"
+#define AppVersion "0.0.4"
 #endif
 #define AppExeName "keymapper.exe"
 #define AppPublisher "tiny-andr"

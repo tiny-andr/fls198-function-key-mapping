@@ -1,14 +1,14 @@
 {
-  "version": "0.0.3",
-  "notes": "程序与安装包加入键盘图标（开始菜单/桌面/任务栏/安装向导）。\n- 随附 wkb/ 服务文件，安装时直接注册 wkb-service，无需官方 Keyboard Engine\n- 托盘式 P1–P5 按键映射：组合键 / 启动程序 / 打开网址\n- 控制连接心跳保活，空闲不掉键\n- 更新下载完整安装包，校验 size 与 sha256 后静默安装",
+  "version": "0.0.4",
+  "notes": "自更新与安装器修复，用户数据统一迁到用户目录。\n- 安装器改用 Inno 优雅退出握手，安装后校验内置服务安装结果；卸载时结束安装目录内的占用进程并回收自启登记\n- 配置、日志、更新偏好与暂存统一迁到用户目录，旧版同目录配置首次启动自动导入\n- 更新下载、重定向与 SHA-256 实现加固，失败提示更明确\n- 版本号、安装包名与更新清单统一从 Cargo.toml 派生\n升级提示：若已安装旧版 0.0.3，请先从托盘右键选择“退出”或先卸载旧版，再运行 0.0.4 安装包。",
   "assets": [
     {
       "platform": "windows",
       "arch": "x64",
-      "name": "keymapper-Setup-0.0.3-win-x64.exe",
-      "size": 2760626,
-      "url": "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download/v0.0.3/keymapper-Setup-0.0.3-win-x64.exe",
-      "sha256": "6c0b2919ad48af0a0adda1731f09e065c57edc913337f0b53949e56c7d19a43f"
+      "name": "keymapper-Setup-0.0.4-win-x64.exe",
+      "size": 2760777,
+      "url": "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download/v0.0.4/keymapper-Setup-0.0.4-win-x64.exe",
+      "sha256": "3a676d4e7ea7d9f6ae03c3da68278401fa56c68c143bd218b1bed8a150f808e2"
     }
   ]
 }
