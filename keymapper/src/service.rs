@@ -16,7 +16,11 @@ const SERVICE_ARG: &str = "--service";
 const BUNDLED_DIR: &str = "wkb";
 const BUNDLED_FILES: [&str; 4] = ["wkbsvc.exe", "wkbsvc.config", "msvcr100.dll", "msvcp100.dll"];
 const RESULT_FILE: &str = "service-install.result";
-const INSTALL_FLAG: &str = "--install-service";
+/// Run the elevated service-install helper and exit. Used by the tray app's UAC flow.
+pub const INSTALL_FLAG: &str = "--install-service";
+/// With `--install-service`: do not write the user-data result marker (installer only
+/// needs the process exit code, and should not leave a marker in any profile's data).
+pub const NO_RESULT_FLAG: &str = "--no-result";
 
 const SC_MANAGER_CONNECT: u32 = 0x0001;
 const SC_MANAGER_CREATE_SERVICE: u32 = 0x0002;
@@ -28,6 +32,7 @@ const SERVICE_AUTO_START: u32 = 0x0002;
 const SERVICE_ERROR_NORMAL: u32 = 0x0001;
 const SERVICE_STOPPED: u32 = 0x0001;
 const SERVICE_RUNNING: u32 = 0x0004;
+const SERVICE_STOP_PENDING: u32 = 0x0003;
 const SERVICE_CONTROL_STOP: u32 = 0x0001;
 const ERROR_SERVICE_ALREADY_RUNNING: u32 = 1056;
 
@@ -193,6 +198,8 @@ pub fn needs_install() -> bool {
     }
 }
 
+/// Both the normal-token parent and its elevated child resolve this to
+/// `%APPDATA%\S198Keymapper\service-install.result` (never the exe folder).
 fn result_path() -> PathBuf {
     config::config_dir().join(RESULT_FILE)
 }
@@ -202,13 +209,23 @@ fn write_result(text: &str) {
 }
 
 /// Entry point for the elevated child process (`keymapper.exe --install-service`).
-pub fn elevated_install_entry() {
+/// Returns a process exit code so the installer can detect failure instead of
+/// treating a normal return as success.
+pub fn elevated_install_entry(report: bool) -> i32 {
     let outcome = install();
     match outcome {
-        Ok(()) => write_result("ok"),
+        Ok(()) => {
+            if report {
+                write_result("ok");
+            }
+            0
+        }
         Err(e) => {
             win::log(&format!("内置服务安装失败：{}", e));
-            write_result(&format!("err:{}", e));
+            if report {
+                write_result(&format!("err:{}", e));
+            }
+            1
         }
     }
 }
@@ -244,12 +261,20 @@ fn install() -> Result<(), String> {
             )
         } else {
             // Stop the existing service before repointing it (e.g. the official install).
-            if service_state(svc) == SERVICE_RUNNING {
-                let mut st: ServiceStatus = std::mem::zeroed();
-                let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut st);
-                let deadline = Instant::now() + Duration::from_secs(6);
+            let initial_state = service_state(svc);
+            if initial_state != SERVICE_STOPPED {
+                if initial_state != SERVICE_STOP_PENDING {
+                    let mut st: ServiceStatus = std::mem::zeroed();
+                    let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut st);
+                }
+                let deadline = Instant::now() + Duration::from_secs(15);
                 while service_state(svc) != SERVICE_STOPPED && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(100));
+                }
+                if service_state(svc) != SERVICE_STOPPED {
+                    CloseServiceHandle(svc);
+                    CloseServiceHandle(mgr);
+                    return Err("旧的内置服务没有在限定时间内停止，未修改服务配置".into());
                 }
             }
             if ChangeServiceConfigW(

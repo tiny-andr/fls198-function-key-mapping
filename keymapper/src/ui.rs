@@ -696,6 +696,34 @@ impl App {
         }
     }
 
+    /// True graceful exit used by Setup's private WM_APP+64 message and by a launched
+    /// silent upgrade. Unlike WM_CLOSE this never hides to tray: it stops accepting
+    /// new work, removes the tray icon, restores the keyboard in Engine::shutdown,
+    /// then destroys the anchor window so the message loop and process end.
+    /// Config saves are synchronous on this UI thread, so none can be cut mid-write;
+    /// the update worker is cancelled and joined in WM_DESTROY before exit.
+    fn begin_graceful_exit(&mut self, hwnd: HWND) {
+        self.quitting = true;
+        log("收到安装器退出请求，正在优雅退出");
+        // Close the update prompt if it is open; no new choices are accepted.
+        unsafe {
+            let cls = wide(crate::updateui::CLASS_UPDATE);
+            let prompt = FindWindowW(cls.as_ptr(), std::ptr::null());
+            if !prompt.is_null() {
+                DestroyWindow(prompt);
+            }
+        }
+        self.stop_capture(false);
+        unsafe {
+            // Queue WM_CLOSE instead of destroying the window inside this handler, so
+            // this wnd_proc invocation returns before WM_DESTROY drops the App.
+            // WM_CLOSE sees quitting=true and destroys instead of hiding to tray.
+            if PostMessageW(hwnd, WM_CLOSE, 0, 0) == 0 {
+                log("无法投递退出消息");
+            }
+        }
+    }
+
     fn check_updates(&mut self, manual: bool) {
         let state = self.updater.state();
         match state {
@@ -716,26 +744,40 @@ impl App {
                 }
             }
             crate::update::State::Failed(err) if manual => {
-                let text = wide(&format!("检查更新失败\n\n{}", err));
-                let cap = wide("S198 按键映射");
-                unsafe {
-                    MessageBoxW(self.hwnd, text.as_ptr(), cap.as_ptr(), 0x0000_0030);
-                }
+                self.show_update_error(&err);
+                self.updater.set_state(crate::update::State::Idle);
             }
             _ => {}
         }
     }
 
+    fn show_update_error(&self, err: &str) {
+        log(&format!("更新失败：{}", err));
+        let text = wide(&format!("检查更新或更新失败\n\n{}\n\n程序仍在当前版本运行，可稍后重新检查更新重试。", err));
+        let cap = wide("S198 按键映射");
+        unsafe {
+            MessageBoxW(self.hwnd, text.as_ptr(), cap.as_ptr(), 0x0000_0030);
+        }
+    }
+
     /// Called when a worker reports update progress; shows the prompt once a newer
-    /// version is known.
+    /// version is known, or a readable error when a download/launch failed (then
+    /// returns to Idle so checking again retries).
     fn on_update_state(&mut self) {
-        if let crate::update::State::Available(rel) = self.updater.state() {
-            let prefs = self.updater.prefs();
-            // "Later" suppresses the prompt for this version in this session only.
-            if prefs.later_version == rel.version {
-                return;
+        match self.updater.state() {
+            crate::update::State::Available(rel) => {
+                let prefs = self.updater.prefs();
+                // "Later" suppresses the prompt for this version in this session only.
+                if prefs.later_version == rel.version {
+                    return;
+                }
+                crate::updateui::show(self.inst, self.scale, &self.updater as *const _, &rel);
             }
-            crate::updateui::show(self.inst, self.scale, &self.updater as *const _, &rel);
+            crate::update::State::Failed(err) => {
+                self.show_update_error(&err);
+                self.updater.set_state(crate::update::State::Idle);
+            }
+            _ => {}
         }
     }
 
@@ -1398,7 +1440,7 @@ impl Layout {
 
 // -------------------------------------------------------------- window proc
 
-pub const CLASS_NAME: &str = "S198KeymapperWnd";
+pub const CLASS_NAME: &str = crate::contract::APP_WINDOW_CLASS;
 
 fn app_ptr(hwnd: HWND) -> *mut App {
     unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App }
@@ -1660,6 +1702,15 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
             0
         }
+        crate::contract::WM_APP_GRACEFUL_EXIT => {
+            // Private installer contract (see contract.rs / keymapper.iss). Unlike
+            // WM_CLOSE below, this must never be interpreted as hide-to-tray.
+            let p = app_ptr(hwnd);
+            if !p.is_null() {
+                (*p).begin_graceful_exit(hwnd);
+            }
+            0
+        }
         WM_CLOSE => {
             let p = app_ptr(hwnd);
             if p.is_null() {
@@ -1680,7 +1731,10 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 let mut app = Box::from_raw(p);
                 app.stop_capture(false);
                 app.remove_tray();
+                // Stop accepting key actions first, then cancel/join any in-flight
+                // download so it deletes its .part/staging directory before exit.
                 app.engine.shutdown();
+                app.updater.shutdown();
                 drop(app);
             }
             PostQuitMessage(0);

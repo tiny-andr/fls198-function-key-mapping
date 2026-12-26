@@ -822,7 +822,7 @@ impl<'a> Pen<'a> {
 // ------------------------------------------------------------------- registry
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-pub const RUN_VALUE: &str = "S198Keymapper";
+pub const RUN_VALUE: &str = crate::contract::RUN_VALUE_NAME;
 
 pub fn autostart_get() -> Option<String> {
     unsafe {
@@ -868,7 +868,7 @@ pub fn autostart_set(enabled: bool, exe: &str) -> bool {
         }
         let name = wide(RUN_VALUE);
         let ok = if enabled {
-            let cmd = format!("\"{}\" --tray", exe);
+            let cmd = format!("\"{}\" {}", exe, crate::contract::AUTOSTART_ARG);
             let data = wide(&cmd);
             RegSetValueExW(key, name.as_ptr(), 0, REG_SZ, data.as_ptr() as *const u8, (data.len() * 2) as u32) == 0
         } else {

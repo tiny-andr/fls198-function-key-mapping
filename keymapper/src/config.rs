@@ -543,7 +543,9 @@ fn action_json(a: &Action) -> String {
 static APP_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 static CONFIG_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-/// Program directory: the folder holding the exe, always used for logs.
+/// Program directory: the folder holding the exe. Only shipped files live here;
+/// mutable state is never written next to the exe, even when that folder is writable
+/// or the process is elevated (for example installer's `--install-service` step).
 pub fn app_dir() -> std::path::PathBuf {
     APP_DIR
         .get_or_init(|| {
@@ -555,22 +557,21 @@ pub fn app_dir() -> std::path::PathBuf {
         .clone()
 }
 
-/// Config directory: prefer the exe folder (portable); fall back to %APPDATA%\S198Keymapper when it is not writable.
+fn user_data_dir(env_name: &str, fallback_name: &str) -> std::path::PathBuf {
+    let base = std::env::var_os(env_name)
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join(fallback_name));
+    let d = base.join("S198Keymapper");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// Config, preferences, update staging and service result files all live in
+/// `%APPDATA%\S198Keymapper`, independent of where the exe is or whether it is elevated.
 pub fn config_dir() -> std::path::PathBuf {
     CONFIG_DIR
-        .get_or_init(|| {
-            let dir = app_dir();
-            let probe = dir.join(".write-test");
-            let _ = std::fs::remove_file(&probe);
-            if std::fs::write(&probe, b"1").is_ok() {
-                let _ = std::fs::remove_file(&probe);
-                return dir;
-            }
-            let roaming = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-            let d = std::path::PathBuf::from(roaming).join("S198Keymapper");
-            let _ = std::fs::create_dir_all(&d);
-            d
-        })
+        .get_or_init(|| user_data_dir("APPDATA", "s198-keymapper-roaming"))
         .clone()
 }
 
@@ -578,20 +579,58 @@ pub fn config_path() -> std::path::PathBuf {
     config_dir().join("config.json")
 }
 
-/// Log beside the exe when writable; otherwise fall back to %LOCALAPPDATA%\S198Keymapper
-/// (Program Files installs are not writable for normal users).
+/// Logs always live in `%LOCALAPPDATA%\S198Keymapper`, never in the installation folder.
 pub fn log_path() -> std::path::PathBuf {
-    let dir = app_dir();
-    let probe = dir.join(".write-test");
-    let _ = std::fs::remove_file(&probe);
-    if std::fs::write(&probe, b"1").is_ok() {
-        let _ = std::fs::remove_file(&probe);
-        return dir.join("keymapper.log");
+    user_data_dir("LOCALAPPDATA", "s198-keymapper-local").join("keymapper.log")
+}
+
+/// Imports data written by old portable versions next to the exe. The copy is only
+/// removed after it was written and read back byte-for-byte. Old disposable artifacts
+/// (`service-install.result`, log, update staging) are also cleaned from the program
+/// folder when permissions allow; nothing here runs in the elevated service helper.
+pub fn migrate_legacy_data() {
+    let app = app_dir();
+    let target = config_dir();
+    for name in ["config.json", "update.json"] {
+        let src = app.join(name);
+        let dst = target.join(name);
+        if src == dst || !src.is_file() {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&src) else { continue };
+        if !dst.exists() {
+            let tmp = dst.with_extension("legacy.tmp");
+            if std::fs::write(&tmp, &bytes).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                continue;
+            }
+            if std::fs::rename(&tmp, &dst).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                continue;
+            }
+            crate::win::log(&format!("已把旧版 {} 迁移到用户目录", name));
+        }
+        if std::fs::read(&dst).ok().as_deref() == Some(bytes.as_slice()) {
+            let _ = std::fs::remove_file(&src);
+        }
     }
-    let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-    let d = std::path::PathBuf::from(local).join("S198Keymapper");
-    let _ = std::fs::create_dir_all(&d);
-    d.join("keymapper.log")
+    let active_log = log_path();
+    for name in ["service-install.result", ".write-test"] {
+        let legacy = app.join(name);
+        // If the exe itself lives in the new user-data folder, that file is current-state,
+        // not a legacy artifact: never delete it here.
+        if legacy != target.join(name) && legacy.is_file() {
+            let _ = std::fs::remove_file(legacy);
+        }
+    }
+    let legacy_log = app.join("keymapper.log");
+    if legacy_log != active_log && legacy_log.is_file() {
+        let _ = std::fs::remove_file(legacy_log);
+    }
+    let legacy_updates = app.join("updates");
+    if legacy_updates != target.join("updates") && legacy_updates.is_dir() {
+        let _ = std::fs::remove_dir_all(legacy_updates);
+    }
 }
 
 pub fn load() -> Config {

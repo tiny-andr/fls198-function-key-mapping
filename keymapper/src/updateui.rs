@@ -122,7 +122,7 @@ unsafe extern "system" fn prompt_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     pen.text_mid(label, r.left, r.top, r.w(), r.h(), FAM_UI, pxf(13.5, st.scale), 700, fg);
                 }
 
-                let hint = "仅在你确认后才下载。安装包会先校验大小与 sha256 再交给系统。";
+                let hint = "仅在你确认后才下载。安装包先流式写入暂存并校验大小与 sha256，通过后才启动安装。";
                 let fith = pen.fit(hint, FAM_UI, pxf(11.0, st.scale), 400, w - s(st.scale, PAD) * 2);
                 pen.text_left(&fith, s(st.scale, PAD), h - s(st.scale, 18), w - s(st.scale, PAD) * 2, s(st.scale, 16), FAM_UI, pxf(11.0, st.scale), 400, rgb(0x9A, 0xA0, 0xA8));
 

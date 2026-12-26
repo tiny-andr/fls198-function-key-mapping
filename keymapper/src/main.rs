@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod contract;
 mod engine;
 mod net;
 mod service;
@@ -18,15 +19,18 @@ mod win;
 use win::*;
 
 fn main() {
-    if std::env::args().any(|a| a == "--install-service") {
-        service::elevated_install_entry();
-        return;
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == service::INSTALL_FLAG) {
+        // The Inno installer runs this helper with --no-result and checks the exit code;
+        // the tray app's UAC helper writes its detailed outcome to the user-data marker.
+        let report = !args.iter().any(|a| a == service::NO_RESULT_FLAG);
+        std::process::exit(service::elevated_install_entry(report));
     }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
         // Single instance: bring the existing window to the front.
-        let mutex_name = wide("Local\\S198Keymapper.Single");
+        let mutex_name = wide(contract::APP_LIVENESS_MUTEX);
         let _mutex = CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr());
         if GetLastError() == 183 {
             if ui::show_existing() {
@@ -46,6 +50,9 @@ fn main() {
         let icon = make_icon(scale);
         log_init(&config::log_path());
         log(&format!("启动，缩放 {}", scale));
+        // Portable builds used to keep config next to the exe. Installed builds now
+        // keep all mutable state in the user profile, so import legacy files once.
+        config::migrate_legacy_data();
 
         // --tray: start silently into the tray at logon (no panel).
         let args: Vec<String> = std::env::args().collect();
