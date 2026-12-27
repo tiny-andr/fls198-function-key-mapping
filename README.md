@@ -7,7 +7,7 @@
 - 主程序 `keymapper.exe`，约 **350 KB**，常驻内存约 **16 MB**，无控制台窗口。
 - Rust + 原生 Win32，**零第三方依赖**，不装运行库。
 - 随程序附带 `wkb/`（4 个文件，约 1.5 MB）：键盘服务 `wkbsvc.exe` 及其运行库、配置。首次运行弹 UAC 授权后自动注册 `wkb-service` 指向随附副本，**无需安装官方 Keyboard Engine 软件**。源码副本在 `keymapper/vendor/wkb/`，由安装包一并装到 `{app}\wkb\`。
-- 标准安装包：用 PowerShell 7 运行根目录 `build.ps1`（也可运行 `build.bat`，它只是转调 `pwsh`）：读 `keymapper/Cargo.toml` 的唯一版本号 → `cargo build --release --locked` → Inno Setup 6 编译根目录 `keymapper.iss` → 输出版本、路径、字节数、SHA-256、修改时间，并用最终安装器字节重写 `release/latest.json`。**`dist/` 每次构建后只含一个 `keymapper-Setup-<版本>-win-x64.exe`**。ISCC 可用 `-Iscc <路径>` 或环境变量 `ISCC_EXE` 指定。安装到 `Program Files\S198Keymapper`（需要管理员），安装时由 `{app}\keymapper.exe --install-service` 注册 `wkb-service`，卸载时停止并移除服务；带键盘图标 `icon.ico`。系统要求 Windows 10 1809（10.0.17763）或更高，x64。
+- 标准安装包：用 PowerShell 7 运行根目录 `build.ps1`（也可运行 `build.bat`，它只是转调 `pwsh`）：读 `keymapper/Cargo.toml` 的唯一版本号 → `cargo build --release --locked` → Inno Setup 6 编译根目录 `keymapper.iss` → 输出版本、路径、字节数、SHA-256、修改时间，并用最终安装器字节重写 `release/latest.json`。**`dist/` 每次构建后只含一个 `keymapper-Setup-v<版本>-win-x64.exe`**（文件名里的版本带 `v` 前缀，按 `<产品名称>-v<版本号>-<平台>-<架构>.<扩展名>` 命名，例如 `keymapper-Setup-v0.0.4-win-x64.exe`；清单的 `version` 字段仍是不带 `v` 的 `0.0.4`）。ISCC 可用 `-Iscc <路径>` 或环境变量 `ISCC_EXE` 指定。安装到 `Program Files\S198Keymapper`（需要管理员），安装时由 `{app}\keymapper.exe --install-service` 注册 `wkb-service`，卸载时停止并移除服务；带键盘图标 `icon.ico`。系统要求 Windows 10 1809（10.0.17763）或更高，x64。
 - 背光与指示灯保持正常（用官方服务的「过滤模式」，不进入会让灯闪的测试模式）。
 
 ## 一、这 5 个键是什么

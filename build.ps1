@@ -35,7 +35,7 @@ $buildArgs = @('build', '--release', '--locked', '--manifest-path', 'keymapper\C
 $releaseArtifact = 'keymapper\target\release\keymapper.exe'
 $issRelative = 'keymapper.iss'
 $outputDir = 'dist'
-$installerName = 'keymapper-Setup-{0}-win-x64.exe'   # {0} = version
+$installerName = 'keymapper-Setup-v{0}-win-x64.exe'   # <product>-v<version>-<platform>-<arch>.exe; {0} = bare version
 $manifestRelative = 'release\latest.json'
 $updateBaseUrl = 'https://github.com/tiny-andr/fls198-function-key-mapping/releases/download'
 # ============================================================================

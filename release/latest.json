@@ -5,10 +5,10 @@
     {
       "platform": "windows",
       "arch": "x64",
-      "name": "keymapper-Setup-0.0.4-win-x64.exe",
-      "size": 2760777,
-      "url": "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download/v0.0.4/keymapper-Setup-0.0.4-win-x64.exe",
-      "sha256": "3a676d4e7ea7d9f6ae03c3da68278401fa56c68c143bd218b1bed8a150f808e2"
+      "name": "keymapper-Setup-v0.0.4-win-x64.exe",
+      "size": 2760904,
+      "url": "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download/v0.0.4/keymapper-Setup-v0.0.4-win-x64.exe",
+      "sha256": "6f6b034f67401a7f3f988184dc2ab5e9cc29fcfdcc6ae3ccaf0a4c574282955b"
     }
   ]
 }

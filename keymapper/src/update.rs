@@ -23,6 +23,26 @@ use std::thread::JoinHandle;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MANIFEST_URL: &str = "https://github.com/tiny-andr/fls198-function-key-mapping/releases/latest/download/latest.json";
 
+/// Product identifier used in release asset names. `-Setup` is part of the
+/// product name, not a suffix that may be dropped or added.
+pub const ASSET_PRODUCT: &str = "keymapper-Setup";
+/// Explicit platform/architecture label of the only installer this build ships.
+pub const ASSET_PLATFORM: &str = "win-x64";
+/// Base URL for versioned GitHub Release assets, matching `$updateBaseUrl` in build.ps1.
+pub const RELEASE_DOWNLOAD_BASE: &str = "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download";
+
+/// Canonical release asset name: `<product>-v<version>-<platform-arch>.exe`.
+/// The file name always carries a literal `v`; `version` itself (manifest
+/// `version`, Release tag segment, staging directory) stays unprefixed.
+pub fn asset_file_name(version: &str) -> String {
+    format!("{ASSET_PRODUCT}-v{version}-{ASSET_PLATFORM}.exe")
+}
+
+/// Canonical download URL for this product's installer at `version`.
+pub fn asset_download_url(version: &str) -> String {
+    format!("{RELEASE_DOWNLOAD_BASE}/v{version}/{}", asset_file_name(version))
+}
+
 const MAX_MANIFEST: usize = 512 * 1024;
 const MAX_PAYLOAD: u64 = 200 * 1024 * 1024;
 const MAX_NOTES: usize = 8 * 1024;
@@ -317,11 +337,15 @@ pub fn parse_manifest(root: &Json) -> Result<Manifest, String> {
             .trim()
             .to_string();
 
-        if !is_safe_asset_name(&name) {
-            return Err("条目 name 必须是纯 .exe 文件名，不能含路径、空白或 ..".into());
+        let expected_name = asset_file_name(&version);
+        if !is_expected_asset_name(&name, &version) {
+            return Err(format!("条目 name 必须是符合命名规范的纯文件名：{expected_name}"));
         }
         if net::split_https(&url).is_none() {
             return Err("安装包地址必须是无凭据、无空白的 https 地址".into());
+        }
+        if url != asset_download_url(&version) {
+            return Err(format!("条目 url 必须是该版本的发布资产地址：{}", asset_download_url(&version)));
         }
         if !(size.is_finite() && size.fract() == 0.0 && size > 0.0 && size <= MAX_PAYLOAD as f64) {
             return Err("条目 size 必须是正数且在允许范围内".into());
@@ -348,8 +372,9 @@ pub fn parse_manifest(root: &Json) -> Result<Manifest, String> {
     }
 }
 
-/// A release asset is a single plain file name ending in `.exe`: ASCII letters, digits
-/// and a small safe punctuation set only; no separators, drive colon, dots-dot or whitespace.
+/// Lexical safety only: a release asset is a single plain file name ending in `.exe`:
+/// ASCII letters, digits and a small safe punctuation set; no separators, drive colon,
+/// dots-dot or whitespace. The naming convention is enforced by `is_expected_asset_name`.
 fn is_safe_asset_name(name: &str) -> bool {
     if name.is_empty() || name.len() > MAX_ASSET_NAME || name.starts_with('.') || name.contains("..") {
         return false;
@@ -360,6 +385,13 @@ fn is_safe_asset_name(name: &str) -> bool {
     }
     name.bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
+}
+
+/// Release assets must be exactly `<product>-v<version>-win-x64.exe` for the manifest
+/// version: `v` prefix present, explicit lowercase platform/arch and `.exe` extension.
+/// Names without `v`, with another version, or with platform aliases do not match.
+fn is_expected_asset_name(name: &str, version: &str) -> bool {
+    is_safe_asset_name(name) && name == asset_file_name(version)
 }
 
 fn matches_platform(plat: &str, arch: &str) -> bool {
@@ -433,7 +465,10 @@ fn cleanup_stale_staging() {
 }
 
 fn download_and_verify(rel: &Release, state: &Arc<Mutex<State>>, stop: &AtomicBool) -> Result<PathBuf, String> {
-    if parse_version(&rel.version).is_none() || !is_safe_asset_name(&rel.name) {
+    if parse_version(&rel.version).is_none()
+        || !is_expected_asset_name(&rel.name, &rel.version)
+        || rel.url != asset_download_url(&rel.version)
+    {
         return Err("更新清单条目无效".into());
     }
     let dir = staged_dir(rel);
@@ -606,24 +641,34 @@ mod tests {
         parse_manifest(&config::parse_json(json).expect("valid json"))
     }
 
-    fn good_asset() -> String {
-        format!(
-            r#"{{"version":"9.9.9","notes":"fix","assets":[{{"platform":"windows","arch":"x64","name":"a.exe","size":10,"url":"https://example.com/a.exe","sha256":"{}"}}]}}"#,
-            "0".repeat(64)
-        )
-    }
+    const NEW_VERSION: &str = "9.9.9";
 
     fn manifest_with_asset(asset: &str) -> Result<Manifest, String> {
         manifest(&format!(
-            r#"{{"version":"9.9.9","notes":"fix","assets":[{}]}}"#,
-            asset
+            r#"{{"version":"{v}","notes":"fix","assets":[{}]}}"#,
+            asset,
+            v = NEW_VERSION
         ))
     }
 
-    fn asset_with(name: &str) -> String {
+    /// A structurally valid manifest for NEW_VERSION using the canonical asset name/URL.
+    fn good_asset() -> String {
         format!(
-            r#"{{"platform":"windows","arch":"x64","name":"{}","size":10,"url":"https://example.com/a.exe","sha256":"{}"}}"#,
-            name,
+            r#"{{"version":"{v}","notes":"fix","assets":[{}]}}"#,
+            asset_with(&asset_file_name(NEW_VERSION)),
+            v = NEW_VERSION
+        )
+    }
+
+    fn asset_with(name: &str) -> String {
+        asset_with_url(name, &asset_download_url(NEW_VERSION))
+    }
+
+    fn asset_with_url(name: &str, url: &str) -> String {
+        format!(
+            r#"{{"platform":"windows","arch":"x64","name":"{}","size":10,"url":"{}","sha256":"{}"}}"#,
+            json_escape(name),
+            json_escape(url),
             "0".repeat(64)
         )
     }
@@ -632,7 +677,10 @@ mod tests {
     fn accepts_a_complete_manifest() {
         match manifest(&good_asset()) {
             Ok(Manifest::Newer(r)) => {
-                assert_eq!(r.version, "9.9.9");
+                assert_eq!(r.version, NEW_VERSION);
+                assert_eq!(r.name, asset_file_name(NEW_VERSION));
+                assert_eq!(r.name, "keymapper-Setup-v9.9.9-win-x64.exe");
+                assert_eq!(r.url, asset_download_url(NEW_VERSION));
                 assert_eq!(r.size, 10);
             }
             other => panic!("expected newer, got {:?}", other),
@@ -667,21 +715,54 @@ mod tests {
 
     #[test]
     fn rejects_non_https_payload() {
-        let json = good_asset().replace("https://example.com", "http://example.com");
+        let json = good_asset().replace("https://github.com/", "http://github.com/");
+        assert_ne!(json, good_asset());
         assert!(manifest(&json).is_err());
     }
 
     #[test]
     fn rejects_credentials_and_whitespace_in_payload_url() {
+        let name = asset_file_name(NEW_VERSION);
         for bad in [
-            "https://user:pass@example.com/a.exe",
-            "https://example.com/a b.exe",
-            "https://example.com/a\tb.exe",
-            "https://example.com/a\nb.exe",
-            "file:///C:/a.exe",
+            "https://user:pass@github.com/tiny-andr/fls198-function-key-mapping/releases/download/v9.9.9/keymapper-Setup-v9.9.9-win-x64.exe",
+            "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download/v9.9.9/keymapper-Setup-v9.9.9-win-x64.exe?a b",
+            "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download/v9.9.9/keymapper-Setup-v9.9.9-win-x64.exe\t",
+            "https://github.com/tiny-andr/fls198-function-key-mapping/releases/download/v9.9.9/keymapper-Setup-v9.9.9-win-x64.exe\n",
+            "file:///C:/keymapper-Setup-v9.9.9-win-x64.exe",
         ] {
-            let json = good_asset().replace("https://example.com/a.exe", bad);
-            assert!(manifest(&json).is_err(), "url {} must be rejected", bad.escape_default());
+            let json = manifest_with_asset(&asset_with_url(&name, bad));
+            assert!(json.is_err(), "url {} must be rejected", bad.escape_default());
+        }
+    }
+
+    #[test]
+    fn rejects_url_that_does_not_match_versioned_release_asset() {
+        let name = asset_file_name(NEW_VERSION);
+        let canonical = asset_download_url(NEW_VERSION);
+        assert!(manifest_with_asset(&asset_with_url(&name, &canonical)).is_ok());
+        let legacy_name_without_v = format!("keymapper-Setup-{NEW_VERSION}-win-x64.exe");
+        let bad_urls = [
+            format!("{RELEASE_DOWNLOAD_BASE}/v{NEW_VERSION}/{legacy_name_without_v}"),
+            // The release tag carries the `v`; manifest `version` and its path segment never drop it.
+            format!("{RELEASE_DOWNLOAD_BASE}/{NEW_VERSION}/{name}"),
+            format!("{RELEASE_DOWNLOAD_BASE}/v{NEW_VERSION}.1/{name}"),
+            format!("{RELEASE_DOWNLOAD_BASE}/v0.0.1/{name}"),
+            format!("{RELEASE_DOWNLOAD_BASE}/v{NEW_VERSION}/keymapper-Setup-v{NEW_VERSION}-win-x86.exe"),
+            format!("{RELEASE_DOWNLOAD_BASE}/v{NEW_VERSION}/keymapper-Setup-v{NEW_VERSION}-win-arm64.exe"),
+            format!("{RELEASE_DOWNLOAD_BASE}/{name}"),
+            name.clone(),
+            format!("https://example.com/v{NEW_VERSION}/{name}"),
+            format!("https://github.com/tiny-andr/other-repo/releases/download/v{NEW_VERSION}/{name}"),
+            format!("{canonical}?download=1"),
+            format!("{canonical}#fragment"),
+            format!("{canonical}/"),
+            format!("{canonical}.bak"),
+            canonical.replacen("https://", "http://", 1),
+            format!("{RELEASE_DOWNLOAD_BASE}/v{NEW_VERSION}/../{name}"),
+        ];
+        for bad in bad_urls {
+            assert_ne!(bad, canonical);
+            assert!(manifest_with_asset(&asset_with_url(&name, &bad)).is_err(), "url {bad:?} must be rejected");
         }
     }
 
@@ -696,15 +777,22 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_ambiguous_platform_entries() {
-        let one = asset_with("a.exe");
-        let two = asset_with("b.exe");
-        let json = format!(r#"{{"version":"9.9.9","assets":[{},{}]}}"#, one, two);
-        assert!(manifest(&json).is_err(), "duplicate target-platform assets must be rejected");
+        let one = asset_with(&asset_file_name(NEW_VERSION));
+        let json = format!(r#"{{"version":"{v}","assets":[{one},{one}]}}"#, v = NEW_VERSION);
+        match manifest(&json) {
+            Err(e) => assert!(e.contains("多个适用于本机"), "unexpected error: {e}"),
+            other => panic!("duplicate target-platform assets must be rejected, got {:?}", other),
+        }
     }
 
     #[test]
     fn rejects_path_traversal_name() {
-        let json = good_asset().replace(r#""name":"a.exe""#, r#""name":"../a.exe""#);
+        let canonical = asset_file_name(NEW_VERSION);
+        let json = good_asset().replace(
+            &format!(r#""name":"{canonical}""#),
+            r#""name":"../keymapper-Setup-v9.9.9-win-x64.exe""#,
+        );
+        assert_ne!(json, good_asset());
         assert!(manifest(&json).is_err());
     }
 
@@ -726,11 +814,60 @@ mod tests {
             "a\u{00a0}.exe",
         ] {
             assert!(!is_safe_asset_name(bad), "name {:?} must be rejected", bad);
-            let escaped = json_escape(bad);
-            assert!(manifest_with_asset(&asset_with(&escaped)).is_err(), "manifest name {:?} must be rejected", bad);
+            assert!(
+                manifest_with_asset(&asset_with_url(bad, &asset_download_url(NEW_VERSION))).is_err(),
+                "manifest name {:?} must be rejected",
+                bad
+            );
         }
-        assert!(is_safe_asset_name("keymapper-Setup-0.0.3-win-x64.exe"));
+        assert!(is_safe_asset_name(&asset_file_name(APP_VERSION)));
         assert!(is_safe_asset_name("a.exe"));
+    }
+
+    #[test]
+    fn rejects_names_outside_the_release_naming_convention() {
+        let canonical = asset_file_name(NEW_VERSION);
+        let url = asset_download_url(NEW_VERSION);
+        let legacy_without_v = format!("keymapper-Setup-{NEW_VERSION}-win-x64.exe");
+        let bad_names = [
+            // The historical name omitted the `v` before the version.
+            legacy_without_v,
+            // File name version must equal the manifest version (bare, single `v`).
+            "keymapper-Setup-v9.9.8-win-x64.exe".to_string(),
+            format!("keymapper-Setup-v{}-win-x64.exe", APP_VERSION),
+            "keymapper-Setup-vv9.9.9-win-x64.exe".to_string(),
+            "keymapper-Setup-v9.9.9.0-win-x64.exe".to_string(),
+            // Platform/arch labels must be the exact lowercase table entries, never aliases.
+            "keymapper-Setup-v9.9.9-win-x86.exe".to_string(),
+            "keymapper-Setup-v9.9.9-win-arm64.exe".to_string(),
+            "keymapper-Setup-v9.9.9-win64.exe".to_string(),
+            "keymapper-Setup-v9.9.9-windows-x64.exe".to_string(),
+            "keymapper-Setup-v9.9.9-win-x86_64.exe".to_string(),
+            "keymapper-Setup-v9.9.9-win-amd64.exe".to_string(),
+            "keymapper-Setup-v9.9.9-win-X64.exe".to_string(),
+            "keymapper-Setup-v9.9.9-win-x64.EXE".to_string(),
+            // Product name is kept whole, and the extension must be exactly `.exe`.
+            "keymapper-v9.9.9-win-x64.exe".to_string(),
+            "S198-Keymapper-v9.9.9-win-x64.exe".to_string(),
+            format!("{canonical}.exe"),
+            "keymapper-Setup-v9.9.9-win-x64.msi".to_string(),
+            "keymapper-Setup-v9.9.9-win-x64.zip".to_string(),
+            format!("{canonical}.part"),
+            format!("prefix-{canonical}"),
+            format!("{canonical} "),
+            format!(" {canonical}"),
+        ];
+        for bad in bad_names {
+            assert_ne!(bad, canonical);
+            assert!(!is_expected_asset_name(&bad, NEW_VERSION), "name {bad:?} must not match");
+            assert!(
+                manifest_with_asset(&asset_with_url(&bad, &url)).is_err(),
+                "manifest name {bad:?} must be rejected"
+            );
+        }
+        // The generated name carries v<version> while release tags keep their own `v`.
+        assert!(matches!(manifest(&good_asset()), Ok(Manifest::Newer(_))));
+        assert!(is_expected_asset_name(&canonical, NEW_VERSION));
     }
 
     #[test]
@@ -800,11 +937,12 @@ mod tests {
         let rel = Release {
             version: "1.2.3".into(),
             notes: String::new(),
-            name: "a.exe".into(),
+            name: asset_file_name("1.2.3"),
             size: 1,
-            url: "https://example.com/a.exe".into(),
+            url: asset_download_url("1.2.3"),
             sha256: "0".repeat(64),
         };
+        assert_eq!(rel.name, "keymapper-Setup-v1.2.3-win-x64.exe");
         let dir = staged_dir(&rel);
         assert!(dir.ends_with("v1.2.3"));
         assert!(dir.parent().unwrap().ends_with("updates"));

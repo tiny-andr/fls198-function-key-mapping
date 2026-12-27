@@ -16,8 +16,10 @@
 
 #define AppId "{{7D2C4E19-9B63-4A8F-8E21-5C3A6F1B9D40}"
 #define AppName "S198 Keymapper"
+; AppVersion has NO fallback: the release script must pass /DAppVersion=<x.y.z>
+; from keymapper/Cargo.toml. Compiling this script directly fails here.
 #ifndef AppVersion
-#define AppVersion "0.0.4"
+  #error AppVersion is not defined. Build through build.ps1, which passes /DAppVersion=<version> from keymapper/Cargo.toml.
 #endif
 #define AppExeName "keymapper.exe"
 #define AppPublisher "tiny-andr"
@@ -60,7 +62,8 @@ MinVersion=10.0.17763
 CloseApplications=no
 RestartApplications=no
 OutputDir=dist
-OutputBaseFilename=keymapper-Setup-{#AppVersion}-win-x64
+; Release asset name <product>-v<version>-win-x64.exe; the `v` is literal and not part of AppVersion.
+OutputBaseFilename=keymapper-Setup-v{#AppVersion}-win-x64
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName}
